@@ -1,0 +1,43 @@
+from pathlib import Path
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# Toujours charger backend/.env même si uvicorn est lancé depuis un autre répertoire.
+_ENV_PATH = Path(__file__).resolve().parent.parent / ".env"
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=_ENV_PATH,
+        env_file_encoding="utf-8",
+        extra="ignore",
+        # Une variable d'environnement OPENAI_API_KEY vide ne doit pas écraser la valeur du fichier .env
+        env_ignore_empty=True,
+    )
+
+    database_url: str = "postgresql://feedback:feedback@localhost:5432/client_feedback"
+
+    # Meta Graph API : ID numérique de la page + jeton d’accès (Page Access Token)
+    facebook_page_id: str = ""
+    facebook_access_token: str = ""
+
+    # OpenAI — catégorisation (optionnel, cloud). Mettre False pour désactiver.
+    use_openai_categorization: bool = True
+    openai_api_key: str = ""
+    openai_model: str = "gpt-4o-mini"
+
+    # Ollama — catégorisation locale (ex. Mistral). Activer avec USE_OLLAMA_CATEGORIZATION=true
+    use_ollama_categorization: bool = False
+    ollama_base_url: str = "http://127.0.0.1:11434"
+    ollama_model: str = "mistral"
+
+    # SMTP — e-mail d’excuse réel quand le workflow déclenche « email » (optionnel)
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_user: str = ""
+    smtp_password: str = ""
+    smtp_from: str = ""
+    smtp_to: str = ""
+
+
+settings = Settings()

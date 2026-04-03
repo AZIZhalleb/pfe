@@ -1,0 +1,29 @@
+from datetime import datetime
+
+from sqlalchemy import DateTime, Integer, String, Text, func
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.database import Base
+
+
+class Feedback(Base):
+    __tablename__ = "feedbacks"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    source: Mapped[str] = mapped_column(String(64), index=True)  # email, form, twitter, etc.
+    external_ref: Mapped[str | None] = mapped_column(String(255), nullable=True, unique=True, index=True)
+    raw_text: Mapped[str] = mapped_column(Text)
+    category: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    urgency: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    sentiment: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class WorkflowLog(Base):
+    __tablename__ = "workflow_logs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    feedback_id: Mapped[int] = mapped_column(Integer, index=True)
+    action_type: Mapped[str] = mapped_column(String(64))  # promo, email, sms, alert_call
+    detail: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

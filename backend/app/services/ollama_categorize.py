@@ -1,0 +1,101 @@
+"""Catégorisation via Ollama (ex. Mistral 7B en local) — JSON structuré."""
+
+from __future__ import annotations
+
+import json
+import logging
+from urllib.parse import urljoin
+
+import httpx
+
+from app.config import settings
+
+logger = logging.getLogger(__name__)
+
+ALLOWED_CATEGORY = frozenset(
+    {"paiement", "logistique", "produit_technique", "relation_client", "autre"}
+)
+ALLOWED_URGENCY = frozenset({"basse", "moyenne", "haute"})
+ALLOWED_SENTIMENT = frozenset({"positif", "neutre", "négatif"})
+
+
+def _chat_url(base: str) -> str:
+    b = (base or "").strip().rstrip("/") + "/"
+    return urljoin(b, "api/chat")
+
+
+def categorize_ollama(text: str) -> tuple[str, str, str] | None:
+    if not getattr(settings, "use_ollama_categorization", False):
+        return None
+
+    base = (settings.ollama_base_url or "").strip().rstrip("/")
+    model = (settings.ollama_model or "mistral").strip()
+    if not base or not model:
+        return None
+
+    system = (
+        "Tu analyses des messages clients (souvent en français). Réponds UNIQUEMENT avec un JSON, "
+        "clés : category, urgency, sentiment (sans markdown).\n"
+        "- category : une parmi paiement, logistique, produit_technique, relation_client, autre.\n"
+        "- urgency : basse | moyenne | haute. Une réclamation, colère, retard grave, menace ou demande "
+        "impérative → moyenne ou haute. Un simple renseignement sans tension → basse.\n"
+        "- sentiment : positif | neutre | négatif. Mécontentement, colère, insulte, menace, arnaque "
+        "→ négatif. Remerciements, satisfaction → positif.\n"
+        "Sois réaliste : un client furieux ou une plainte sérieuse ne doit pas être classée neutre/basse "
+        "sans bonne raison."
+    )
+    user = f"Message client :\n{text.strip()[:8000]}"
+
+    payload = {
+        "model": model,
+        "messages": [
+            {"role": "system", "content": system},
+            {"role": "user", "content": user},
+        ],
+        "stream": False,
+        "format": "json",
+    }
+
+    try:
+        r = httpx.post(_chat_url(base), json=payload, timeout=120.0)
+        r.raise_for_status()
+        data = r.json()
+        raw = data.get("message", {}).get("content")
+        if not raw:
+            logger.warning("Ollama réponse sans message.content : %s", str(data)[:300])
+            return None
+        obj = json.loads(raw) if isinstance(raw, str) else raw
+        if not isinstance(obj, dict):
+            return None
+        cat = str(obj.get("category", "autre")).strip().lower()
+        urg = str(obj.get("urgency", "basse")).strip().lower()
+        sent = str(obj.get("sentiment", "neutre")).strip().lower()
+        if sent in ("negatif", "negative"):
+            sent = "négatif"
+        if urg in ("haut", "high"):
+            urg = "haute"
+        if urg in ("moyen", "medium"):
+            urg = "moyenne"
+        if urg in ("bas", "low"):
+            urg = "basse"
+        if cat not in ALLOWED_CATEGORY:
+            cat = "autre"
+        if urg not in ALLOWED_URGENCY:
+            urg = "basse"
+        if sent not in ALLOWED_SENTIMENT:
+            sent = "neutre"
+        return cat, urg, sent
+    except httpx.HTTPStatusError as e:
+        body = ""
+        try:
+            body = (e.response.text or "")[:500]
+        except Exception:
+            pass
+        logger.warning("Ollama HTTP %s : %s", e.response.status_code, body or e)
+        return None
+    except httpx.HTTPError as e:
+        logger.warning("Ollama requête : %s", e)
+        return None
+    except (KeyError, json.JSONDecodeError, ValueError, TypeError) as e:
+        logger.warning("Ollama réponse invalide : %s", e)
+        return None

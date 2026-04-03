@@ -1,0 +1,168 @@
+import csv
+import io
+
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
+from sqlalchemy.orm import Session
+
+from app.config import settings
+from app.database import get_db
+from app.schemas import BotPreviewIn, BotPreviewOut, CsvImportSummary, FacebookCollectSummary
+from app.services.categorize import categorize_text_detail
+from app.services.facebook_collect import FacebookGraphError, fetch_latest_published_post, iter_comment_messages
+from app.services.ingest import ingest_feedback
+
+router = APIRouter()
+
+
+def _pick_text_row(row: dict[str, str]) -> str | None:
+    keys = {k.strip().lower(): v for k, v in row.items() if k is not None}
+    for name in ("texte", "text", "message", "contenu", "commentaire", "body"):
+        v = keys.get(name)
+        if v and str(v).strip():
+            return str(v).strip()
+    if len(keys) == 1:
+        v = next(iter(keys.values()))
+        if v and str(v).strip():
+            return str(v).strip()
+    return None
+
+
+def _pick_source_row(row: dict[str, str], default: str) -> str:
+    keys = {k.strip().lower(): v for k, v in row.items() if k is not None}
+    for name in ("source", "origine", "canal"):
+        v = keys.get(name)
+        if v and str(v).strip():
+            return str(v).strip()[:64]
+    return default
+
+
+@router.post("/csv", response_model=CsvImportSummary)
+async def import_csv(
+    file: UploadFile = File(...),
+    default_source: str = Query("csv", max_length=64),
+    db: Session = Depends(get_db),
+):
+    """
+    Agrège des réclamations classiques : fichier **CSV** UTF-8 avec une colonne parmi
+    `texte`, `text`, `message`, `contenu`, `commentaire` (ou une seule colonne sans en-tête explicite).
+    Colonne optionnelle `source` / `origine` / `canal`.
+    """
+    raw = await file.read()
+    try:
+        text = raw.decode("utf-8-sig")
+    except UnicodeDecodeError as e:
+        raise HTTPException(status_code=400, detail=f"Fichier non UTF-8 : {e}") from e
+
+    reader = csv.DictReader(io.StringIO(text))
+    if not reader.fieldnames:
+        raise HTTPException(status_code=400, detail="CSV vide ou sans en-têtes.")
+
+    rows_total = 0
+    imported = 0
+    skipped = 0
+    errors: list[str] = []
+
+    for i, row in enumerate(reader, start=2):
+        rows_total += 1
+        norm = {str(k or ""): str(v or "") for k, v in row.items()}
+        body = _pick_text_row(norm)
+        if not body:
+            errors.append(f"Ligne {i}: colonne texte introuvable.")
+            continue
+        src = _pick_source_row(norm, default_source)[:64]
+        ext = f"csv_row:{file.filename}:{i}"
+        try:
+            _, st = ingest_feedback(db, source=src, raw_text=body, external_ref=ext)
+            if st == "created":
+                imported += 1
+            else:
+                skipped += 1
+        except Exception as e:
+            errors.append(f"Ligne {i}: {e!s}")
+
+    return CsvImportSummary(rows_total=rows_total, imported=imported, skipped=skipped, errors=errors[:50])
+
+
+@router.post("/bot/preview", response_model=BotPreviewOut)
+def bot_preview(body: BotPreviewIn):
+    """Aperçu NLP sans enregistrer (mini « bot » / assistant)."""
+    cat, urg, sent, source = categorize_text_detail(body.text)
+    return BotPreviewOut(category=cat, urgency=urg, sentiment=sent, categorization_source=source)
+
+
+@router.post("/facebook/latest-post-comments", response_model=FacebookCollectSummary)
+def collect_facebook_latest_post_comments(db: Session = Depends(get_db)):
+    """
+    Récupère le **dernier post publié** de la page Facebook configurée, lit les **commentaires**,
+    crée un `Feedback` par commentaire (dédoublonné via `external_ref`) et lance catégorisation + workflow.
+
+    Nécessite `FACEBOOK_PAGE_ID` et `FACEBOOK_ACCESS_TOKEN` (Page Access Token avec droits lecture).
+    """
+    page_id = (settings.facebook_page_id or "").strip()
+    token = (settings.facebook_access_token or "").strip()
+    if not page_id or not token:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=(
+                "Facebook non configuré. Ajoutez FACEBOOK_PAGE_ID et FACEBOOK_ACCESS_TOKEN dans backend/.env "
+                "(jeton de page Meta, permissions lecture des publications et commentaires)."
+            ),
+        )
+
+    try:
+        post = fetch_latest_published_post(page_id, token)
+    except FacebookGraphError as e:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Erreur API Meta (posts): {e!s}",
+        ) from e
+
+    if not post:
+        return FacebookCollectSummary(
+            post_id=None,
+            post_preview=None,
+            comments_total=0,
+            imported=0,
+            skipped=0,
+            feedbacks=[],
+        )
+
+    post_id = post["id"]
+    preview = (post.get("message") or "").strip()
+    if len(preview) > 200:
+        preview = preview[:197] + "…"
+
+    imported = 0
+    skipped = 0
+    created_items = []
+    comments_total = 0
+
+    try:
+        for cid, msg in iter_comment_messages(post_id, token):
+            comments_total += 1
+            ext = f"fb_comment:{cid}"
+            item, st = ingest_feedback(
+                db,
+                source="facebook",
+                raw_text=msg,
+                external_ref=ext,
+            )
+            if st == "created":
+                imported += 1
+                created_items.append(item)
+            else:
+                skipped += 1
+    except FacebookGraphError as e:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Erreur API Meta (commentaires): {e!s}",
+        ) from e
+
+    return FacebookCollectSummary(
+        post_id=post_id,
+        post_preview=preview or None,
+        comments_total=comments_total,
+        imported=imported,
+        skipped=skipped,
+        feedbacks=created_items,
+    )

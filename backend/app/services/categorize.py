@@ -1,0 +1,73 @@
+"""Catégorisation : mots-clés + fusion Ollama (local) ou OpenAI (cloud) si activés."""
+
+from app.config import settings
+from app.services.categorize_keywords import categorize_keywords
+from app.services.ollama_categorize import categorize_ollama
+from app.services.openai_categorize import categorize_openai
+
+_URG_ORDER = {"basse": 0, "moyenne": 1, "haute": 2}
+
+
+def _max_urgency(a: str, b: str) -> str:
+    keys = list(_URG_ORDER.keys())
+    ia = _URG_ORDER.get(a, 0)
+    ib = _URG_ORDER.get(b, 0)
+    return a if ia >= ib else b
+
+
+def _merge_sentiment(a: str, b: str) -> str:
+    """Un signal négatif (mots-clés ou IA) suffit pour classer en négatif."""
+    if a == "négatif" or b == "négatif":
+        return "négatif"
+    if a == "positif" or b == "positif":
+        return "positif"
+    return "neutre"
+
+
+def _merge_category(kw_cat: str, ai_cat: str) -> str:
+    if kw_cat != "autre":
+        return kw_cat
+    if ai_cat != "autre":
+        return ai_cat
+    return "autre"
+
+
+def categorize_text_detail(text: str) -> tuple[str, str, str, str]:
+    """
+    Retourne (category, urgency, sentiment, source) avec source ∈
+    ollama | openai | keywords | ollama_failed | openai_failed
+    """
+    kw = categorize_keywords(text)
+    k_cat, k_urg, k_sent = kw
+
+    use_ollama = getattr(settings, "use_ollama_categorization", False)
+    if use_ollama:
+        oll = categorize_ollama(text)
+        if oll is not None:
+            o_cat, o_urg, o_sent = oll
+            cat = _merge_category(k_cat, o_cat)
+            urg = _max_urgency(k_urg, o_urg)
+            sent = _merge_sentiment(k_sent, o_sent)
+            return cat, urg, sent, "ollama"
+        return k_cat, k_urg, k_sent, "ollama_failed"
+
+    use_openai = getattr(settings, "use_openai_categorization", True)
+    if not use_openai or not (settings.openai_api_key or "").strip():
+        return k_cat, k_urg, k_sent, "keywords"
+
+    ai = categorize_openai(text)
+    if ai is None:
+        return k_cat, k_urg, k_sent, "openai_failed"
+
+    a_cat, a_urg, a_sent = ai
+
+    cat = _merge_category(k_cat, a_cat)
+    urg = _max_urgency(k_urg, a_urg)
+    sent = _merge_sentiment(k_sent, a_sent)
+
+    return cat, urg, sent, "openai"
+
+
+def categorize_text(text: str) -> tuple[str, str, str]:
+    c, u, s, _ = categorize_text_detail(text)
+    return c, u, s
