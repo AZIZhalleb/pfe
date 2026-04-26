@@ -1,6 +1,27 @@
-"""Catégorisation par mots-clés (repli si pas d’IA). Listes élargies pour le français (réclamations)."""
+"""Catégorisation fallback FR + tunisien (darija/arabizi) avec signaux exploitables par la fusion IA."""
 
 import re
+
+
+def _normalize_tunisian(text: str) -> str:
+    """Normalise les variantes tunisiennes/arabizi fréquentes pour améliorer le matching."""
+    t = text.lower()
+    t = t.replace("'", " ")
+    # Arabizi common digits -> latin approximations
+    t = t.replace("3", "a")
+    t = t.replace("5", "kh")
+    t = t.replace("7", "h")
+    t = t.replace("8", "gh")
+    t = t.replace("9", "q")
+    # Common variants
+    t = t.replace("mouch", "mesh")
+    t = t.replace("moch", "mesh")
+    t = t.replace("manich", "ma nich")
+    t = t.replace("mouchkila", "moushkla")
+    t = t.replace("merciii", "merci")
+    t = t.replace("merciiiii", "merci")
+    # Collapse extra spaces
+    return re.sub(r"\s+", " ", t).strip()
 
 
 def _word_re(word: str) -> re.Pattern[str]:
@@ -15,8 +36,140 @@ def _any_keyword(t: str, words: tuple[str, ...]) -> bool:
     return False
 
 
+POSITIVE_PHRASES: tuple[str, ...] = (
+    "merci",
+    "super",
+    "parfait",
+    "ravie",
+    "ravi",
+    "excellent",
+    "bravo",
+    "satisfait",
+    "satisfaite",
+    "heureux",
+    "heureuse",
+    "recommand",
+    "suis content",
+    "suis contente",
+    "très content",
+    "tres content",
+    "plutôt content",
+    "behy",
+    "behi",
+    "mriguel",
+    "yaatik saha",
+    "yaatikom saha",
+    "nhebbkom",
+    "nhebkom",
+    "nheb",
+    "n7eb",
+    "3jebni",
+    "ajebni",
+    "3ayechkom",
+    "aayechkom",
+    "barakallah fik",
+    "baraka allah fik",
+    "allah ybarek",
+    "labes",
+    "mlih",
+    "mliha",
+    "barcha behi",
+    "يعطيك الصحة",
+    "يعطيكم الصحة",
+    "شكرا",
+    "شكرا برشا",
+    "باهي",
+    "مليح",
+    "عجبني",
+    "بالحق روعة",
+    "روعة",
+    "رائع",
+    "ممتاز",
+    "taraji ya dawla",
+    "taraji",
+    "ya dawla",
+    "ترجي يا دولة",
+)
+
+STRONG_NEGATIVE: tuple[str, ...] = (
+    "furieux",
+    "furieuse",
+    "énervé",
+    "énervée",
+    "enervé",
+    "enervée",
+    "en colère",
+    "mécontent",
+    "mécontente",
+    "mecontent",
+    "mecontente",
+    "colère",
+    "déçu",
+    "déçue",
+    "insatisfait",
+    "insatisfaite",
+    "horrible",
+    "nul",
+    "nulle",
+    "inadmissible",
+    "révolté",
+    "révoltée",
+    "dégoûté",
+    "dégoûtée",
+    "frustré",
+    "frustrée",
+    "honteux",
+    "aberrant",
+    "scandaleux",
+    "vol",
+    "volé",
+    "arnaque",
+    "escroquerie",
+    "arnaqueur",
+    "mesh behi",
+    "mouch behi",
+    "khayeb",
+    "aayit barcha",
+    "msakkar",
+    "taabt",
+    "taebt",
+    "ghalta kbira",
+    "machi maaqoul",
+    "ma weselch",
+    "mawselch",
+    "ma wsalch",
+    "matjawebch",
+    "ma tjewbouch",
+    "ma jawebtounich",
+    "matousselnich",
+    "ما جاوبتونيش",
+    "ما جاوبوش",
+    "ما رديتوش",
+    "تجاهل",
+    "ma yekhdemch",
+    "meyekhdemch",
+    "ma yefta7ch",
+    "refused",
+    "رفض",
+    "ماعادش",
+    "موش باهي",
+)
+
+
+def sentiment_signal_counts(text: str) -> tuple[int, int]:
+    """Compte les signaux (positifs, négatifs) sur texte normalisé."""
+    t = _normalize_tunisian(text)
+    pos = sum(1 for p in POSITIVE_PHRASES if p in t)
+    neg = sum(1 for n in STRONG_NEGATIVE if n in t)
+
+    # "content"/"contente" en mot entier (pas dans mécontent)
+    if _word_re("content").search(t) or _word_re("contente").search(t):
+        pos += 1
+    return pos, neg
+
+
 def categorize_keywords(text: str) -> tuple[str, str, str]:
-    t = text.lower()
+    t = _normalize_tunisian(text)
 
     # --- Catégorie ---
     if any(
@@ -30,6 +183,14 @@ def categorize_keywords(text: str) -> tuple[str, str, str]:
             "paiement",
             "argent",
             "rembourser",
+            "khalast",
+            "khales",
+            "flous",
+            "floos",
+            "masari",
+            "versement",
+            "carte",
+            "virement",
         )
     ):
         category = "paiement"
@@ -46,6 +207,16 @@ def categorize_keywords(text: str) -> tuple[str, str, str]:
             "pas reçu",
             "expédition",
             "point relais",
+            "ma weselch",
+            "mawselch",
+            "ma wsalch",
+            "mzal ma wesel",
+            "taakhir",
+            "takhir",
+            "retardet",
+            "wsel",
+            "wasel",
+            "livri",
         )
     ):
         category = "logistique"
@@ -60,6 +231,13 @@ def categorize_keywords(text: str) -> tuple[str, str, str]:
             "application",
             "produit défectueux",
             "débloquer",
+            "ma yekhdemch",
+            "meyekhdemch",
+            "mat7alch",
+            "ma yefta7ch",
+            "crash",
+            "blok",
+            "bloque",
         )
     ):
         category = "produit_technique"
@@ -73,6 +251,17 @@ def categorize_keywords(text: str) -> tuple[str, str, str]:
             "appeler",
             "hotline",
             "sav",
+            "matjawebch",
+            "ma tjewbouch",
+            "ma jawebtounich",
+            "matousselnich",
+            "ma najamtech nousel",
+            "pas de reponse",
+            "sans reponse",
+            "ما جاوبتونيش",
+            "ما جاوبوش",
+            "ما رديتوش",
+            "بربي جاوبوني",
         )
     ):
         category = "relation_client"
@@ -101,6 +290,13 @@ def categorize_keywords(text: str) -> tuple[str, str, str]:
         "mensonge",
         "escroquerie",
         "arnaque",
+        "bara",
+        "tawa",
+        "fisaa",
+        "brabi",
+        "bech nechki",
+        "nchki",
+        "nheb hal taw",
     )
     medium_urgency = (
         "dès que possible",
@@ -118,6 +314,18 @@ def categorize_keywords(text: str) -> tuple[str, str, str]:
         "retard",
         "en retard",
         "trop tard",
+        "mazel",
+        "mzel",
+        "baad",
+        "stanit",
+        "mestani",
+        "mouch normal",
+        "mesh normal",
+        "ma jawebtounich",
+        "ما جاوبتونيش",
+        "ما جاوبوش",
+        "ما رديتوش",
+        "بربي جاوبوني",
     )
 
     if any(w in t for w in high_urgency):
@@ -128,68 +336,10 @@ def categorize_keywords(text: str) -> tuple[str, str, str]:
         urgency = "basse"
 
     # --- Sentiment : mots entiers pour le négatif (évite faux positifs) ---
-    strong_negative = (
-        "furieux",
-        "furieuse",
-        "énervé",
-        "énervée",
-        "enervé",
-        "enervée",
-        "en colère",
-        "mécontent",
-        "mécontente",
-        "mecontent",
-        "mecontente",
-        "colère",
-        "déçu",
-        "déçue",
-        "insatisfait",
-        "insatisfaite",
-        "horrible",
-        "nul",
-        "nulle",
-        "inadmissible",
-        "révolté",
-        "révoltée",
-        "dégoûté",
-        "dégoûtée",
-        "frustré",
-        "frustrée",
-        "honteux",
-        "aberrant",
-        "scandaleux",
-        "vol",
-        "volé",
-        "arnaque",
-        "escroquerie",
-        "arnaqueur",
-    )
-
-    # Phrases positives (sous-chaînes sûres)
-    positive_phrases = (
-        "merci",
-        "super",
-        "parfait",
-        "ravie",
-        "ravi",
-        "excellent",
-        "bravo",
-        "satisfait",
-        "satisfaite",
-        "heureux",
-        "heureuse",
-        "recommand",
-        "suis content",
-        "suis contente",
-        "très content",
-        "tres content",
-        "plutôt content",
-    )
-
-    if _any_keyword(t, strong_negative):
+    pos_count, neg_count = sentiment_signal_counts(text)
+    if neg_count > pos_count and neg_count > 0:
         sentiment = "négatif"
-    elif any(p in t for p in positive_phrases) or _word_re("content").search(t) or _word_re("contente").search(t):
-        # « content » seul comme mot entier (pas dans mécontent — déjà traité au-dessus)
+    elif pos_count > neg_count and pos_count > 0:
         sentiment = "positif"
     else:
         sentiment = "neutre"

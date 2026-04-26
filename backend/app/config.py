@@ -39,5 +39,22 @@ class Settings(BaseSettings):
     smtp_from: str = ""
     smtp_to: str = ""
 
+    # Workflow / règles métier (paramétrables pour le PFE)
+    promo_code_default: str = "REMISE10"
+    promo_discount_percent: int = 10
+    alert_call_sla_minutes: int = 15
+
+    # SMS (optionnel) : mode simulation par défaut
+    sms_enabled: bool = False
+    sms_provider: str = "twilio"  # twilio | infobip
+    sms_sender: str = "ServiceClient"
+    sms_default_to: str = ""
+    twilio_account_sid: str = ""
+    twilio_auth_token: str = ""
+    twilio_from_number: str = ""
+    infobip_base_url: str = ""
+    infobip_api_key: str = ""
+    infobip_from: str = ""
+
 
 settings = Settings()

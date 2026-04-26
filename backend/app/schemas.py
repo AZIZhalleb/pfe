@@ -6,6 +6,8 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 class FeedbackCreate(BaseModel):
     source: str = Field(..., max_length=64, examples=["formulaire", "email", "twitter"])
     raw_text: str = Field(..., min_length=1)
+    customer_email: str | None = Field(default=None, max_length=255)
+    customer_phone: str | None = Field(default=None, max_length=32)
 
 
 class FeedbackRead(BaseModel):
@@ -14,6 +16,8 @@ class FeedbackRead(BaseModel):
     id: int
     source: str
     external_ref: str | None = None
+    customer_email: str | None = None
+    customer_phone: str | None = None
     raw_text: str
     category: str | None
     urgency: str | None
@@ -77,3 +81,35 @@ class BotPreviewOut(BaseModel):
         ...,
         description="ollama | openai | keywords | ollama_failed | openai_failed",
     )
+
+
+class WorkflowActionPreview(BaseModel):
+    action_type: str
+    title: str
+    detail: str
+    requires_email: bool = False
+    requires_phone: bool = False
+
+
+class BotAnalysisWithActionsOut(BotPreviewOut):
+    actions: list[WorkflowActionPreview] = Field(default_factory=list)
+
+
+class WorkflowDispatchPreviewIn(BaseModel):
+    text: str = Field(..., min_length=1, max_length=12000)
+    category: str = Field(..., min_length=1, max_length=128)
+    urgency: str = Field(..., min_length=1, max_length=32)
+    sentiment: str = Field(..., min_length=1, max_length=32)
+    selected_action_type: str | None = Field(default=None, max_length=64)
+    customer_email: str | None = Field(default=None, max_length=255)
+    customer_phone: str | None = Field(default=None, max_length=32)
+
+
+class WorkflowDispatchActionResult(BaseModel):
+    action_type: str
+    status: str
+    detail: str
+
+
+class WorkflowDispatchOut(BaseModel):
+    sent_actions: list[WorkflowDispatchActionResult] = Field(default_factory=list)

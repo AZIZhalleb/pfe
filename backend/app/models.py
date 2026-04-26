@@ -12,6 +12,8 @@ class Feedback(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     source: Mapped[str] = mapped_column(String(64), index=True)  # email, form, twitter, etc.
     external_ref: Mapped[str | None] = mapped_column(String(255), nullable=True, unique=True, index=True)
+    customer_email: Mapped[str | None] = mapped_column(String(255), nullable=True, index=True)
+    customer_phone: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)
     raw_text: Mapped[str] = mapped_column(Text)
     category: Mapped[str | None] = mapped_column(String(128), nullable=True)
     urgency: Mapped[str | None] = mapped_column(String(32), nullable=True)

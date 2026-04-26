@@ -29,11 +29,17 @@ def migrate_sqlite_schema(engine) -> None:
         cols = {c["name"] for c in insp.get_columns("feedbacks")}
         if "external_ref" not in cols:
             conn.execute(text("ALTER TABLE feedbacks ADD COLUMN external_ref VARCHAR(255)"))
+        if "customer_email" not in cols:
+            conn.execute(text("ALTER TABLE feedbacks ADD COLUMN customer_email VARCHAR(255)"))
+        if "customer_phone" not in cols:
+            conn.execute(text("ALTER TABLE feedbacks ADD COLUMN customer_phone VARCHAR(32)"))
         idx_names = {i["name"] for i in insp.get_indexes("feedbacks")}
         if "ix_feedbacks_external_ref" not in idx_names:
             conn.execute(
                 text("CREATE UNIQUE INDEX IF NOT EXISTS ix_feedbacks_external_ref ON feedbacks (external_ref)")
             )
+        conn.execute(text("CREATE INDEX IF NOT EXISTS ix_feedbacks_customer_email ON feedbacks (customer_email)"))
+        conn.execute(text("CREATE INDEX IF NOT EXISTS ix_feedbacks_customer_phone ON feedbacks (customer_phone)"))
 
 
 def get_db():

@@ -1,0 +1,13 @@
+text,category,urgency,sentiment
+"yaatikom saha service top w barcha behi",relation_client,basse,positif
+"3jebni el produit w livraison ser3a",logistique,basse,positif
+"nheb nakhles b carte ama paiement ma yemchich",paiement,moyenne,négatif
+"commande ma weselch baad jem3a",logistique,haute,négatif
+"app mte3kom mriguel barcha bravo",produit_technique,basse,positif
+"matjawebch fi service client men bareh",relation_client,moyenne,négatif
+"شكرا برشا على التعامل",relation_client,basse,positif
+"produit cassé w ma yekhdemch",produit_technique,haute,négatif
+"suis content barcha bel qualité",autre,basse,positif
+"facture فيها غلط كبير",paiement,moyenne,négatif
+"behi barcha w nhebbkom",autre,basse,positif
+"mouch behi el service w mestani barcha",relation_client,moyenne,négatif

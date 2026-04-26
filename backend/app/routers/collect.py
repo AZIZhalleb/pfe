@@ -6,10 +6,22 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.database import get_db
-from app.schemas import BotPreviewIn, BotPreviewOut, CsvImportSummary, FacebookCollectSummary
+from app.models import Feedback
+from app.schemas import (
+    BotAnalysisWithActionsOut,
+    BotPreviewIn,
+    BotPreviewOut,
+    CsvImportSummary,
+    FacebookCollectSummary,
+    WorkflowDispatchActionResult,
+    WorkflowDispatchOut,
+    WorkflowDispatchPreviewIn,
+)
 from app.services.categorize import categorize_text_detail
 from app.services.facebook_collect import FacebookGraphError, fetch_latest_published_post, iter_comment_messages
 from app.services.ingest import ingest_feedback
+from app.services.notifications import send_excuse_email_if_configured, send_excuse_sms_if_configured
+from app.services.rules_engine import evaluate_workflow_actions
 
 router = APIRouter()
 
@@ -88,6 +100,100 @@ def bot_preview(body: BotPreviewIn):
     """Aperçu NLP sans enregistrer (mini « bot » / assistant)."""
     cat, urg, sent, source = categorize_text_detail(body.text)
     return BotPreviewOut(category=cat, urgency=urg, sentiment=sent, categorization_source=source)
+
+
+@router.post("/bot/analyze-with-actions", response_model=BotAnalysisWithActionsOut)
+def bot_analyze_with_actions(body: BotPreviewIn):
+    """Analyse NLP + prévisualisation des actions du moteur de règles."""
+    cat, urg, sent, source = categorize_text_detail(body.text)
+    actions = evaluate_workflow_actions(cat, urg, sent)
+    return BotAnalysisWithActionsOut(
+        category=cat,
+        urgency=urg,
+        sentiment=sent,
+        categorization_source=source,
+        actions=actions,
+    )
+
+
+@router.post("/bot/dispatch-actions", response_model=WorkflowDispatchOut)
+def bot_dispatch_actions(payload: WorkflowDispatchPreviewIn):
+    """
+    Exécute les actions email/SMS réelles (si configurées) pour une analyse bot,
+    sans créer de feedback en base.
+    """
+    actions = evaluate_workflow_actions(payload.category, payload.urgency, payload.sentiment)
+    selected = (payload.selected_action_type or "").strip().lower()
+    if selected:
+        actions = [a for a in actions if a.get("action_type", "").lower() == selected]
+        if not actions:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Action inconnue ou non applicable: {selected}",
+            )
+    fake_feedback = Feedback(
+        id=0,
+        source="bot_preview",
+        raw_text=payload.text.strip(),
+        category=payload.category.strip(),
+        urgency=payload.urgency.strip(),
+        sentiment=payload.sentiment.strip(),
+        customer_email=(payload.customer_email or "").strip() or None,
+        customer_phone=(payload.customer_phone or "").strip() or None,
+    )
+
+    results: list[WorkflowDispatchActionResult] = []
+    for action in actions:
+        at = action["action_type"]
+        if at == "email":
+            if not fake_feedback.customer_email and not (settings.smtp_to or "").strip():
+                results.append(
+                    WorkflowDispatchActionResult(
+                        action_type="email",
+                        status="missing_input",
+                        detail="Email requis: saisissez une adresse email client.",
+                    )
+                )
+                continue
+            detail = send_excuse_email_if_configured(fake_feedback)
+            results.append(WorkflowDispatchActionResult(action_type="email", status="processed", detail=detail))
+        elif at == "sms":
+            if not fake_feedback.customer_phone and not (settings.sms_default_to or "").strip():
+                results.append(
+                    WorkflowDispatchActionResult(
+                        action_type="sms",
+                        status="missing_input",
+                        detail="Numero requis: saisissez un numero client.",
+                    )
+                )
+                continue
+            detail = send_excuse_sms_if_configured(fake_feedback)
+            results.append(WorkflowDispatchActionResult(action_type="sms", status="processed", detail=detail))
+        elif at == "promo":
+            results.append(
+                WorkflowDispatchActionResult(
+                    action_type="promo",
+                    status="processed",
+                    detail=action["detail"],
+                )
+            )
+        elif at == "alert_call":
+            results.append(
+                WorkflowDispatchActionResult(
+                    action_type="alert_call",
+                    status="processed",
+                    detail=action["detail"],
+                )
+            )
+        else:
+            results.append(
+                WorkflowDispatchActionResult(
+                    action_type="none",
+                    status="skipped",
+                    detail=action["detail"],
+                )
+            )
+    return WorkflowDispatchOut(sent_actions=results)
 
 
 @router.post("/facebook/latest-post-comments", response_model=FacebookCollectSummary)

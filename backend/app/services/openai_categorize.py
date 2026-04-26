@@ -25,17 +25,26 @@ def categorize_openai(text: str) -> tuple[str, str, str] | None:
 
     model = (settings.openai_model or "gpt-4o-mini").strip()
     system = (
-        "Tu analyses des messages clients (souvent en français). Réponds UNIQUEMENT avec un JSON, "
+        "Tu analyses des messages clients (français, arabe, dialecte tunisien tounsia, et Arabizi). "
+        "Réponds UNIQUEMENT avec un JSON, "
         "clés : category, urgency, sentiment (sans markdown).\n"
         "- category : une parmi paiement, logistique, produit_technique, relation_client, autre.\n"
         "- urgency : basse | moyenne | haute. Une réclamation, colère, retard grave, menace ou demande "
         "impérative → moyenne ou haute. Un simple renseignement sans tension → basse.\n"
         "- sentiment : positif | neutre | négatif. Mécontentement, colère, insulte, menace, arnaque "
         "→ négatif. Remerciements, satisfaction → positif.\n"
+        "- Le message peut mélanger français + tunisien + arabizi. Interprète le sens local tunisien avant classification.\n"
         "Sois réaliste : un client furieux ou une plainte sérieuse ne doit pas être classée neutre/basse "
         "sans bonne raison."
     )
-    user = f"Message client :\n{text.strip()[:8000]}"
+    few_shot = (
+        'Exemples:\n'
+        'Message: "yaatikom saha service top" -> {"category":"relation_client","urgency":"basse","sentiment":"positif"}\n'
+        'Message: "commande ma weselch baad 10 jours, brabi hal" -> {"category":"logistique","urgency":"haute","sentiment":"négatif"}\n'
+        'Message: "nheb nakhles b carte ama paiement yrefused" -> {"category":"paiement","urgency":"moyenne","sentiment":"négatif"}\n'
+        'Message: "app mte3kom mriguel barcha, bravo" -> {"category":"produit_technique","urgency":"basse","sentiment":"positif"}'
+    )
+    user = f"{few_shot}\n\nMessage client :\n{text.strip()[:8000]}"
 
     try:
         r = httpx.post(

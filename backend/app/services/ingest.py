@@ -22,6 +22,8 @@ def ingest_feedback(
     source: str,
     raw_text: str,
     external_ref: str | None = None,
+    customer_email: str | None = None,
+    customer_phone: str | None = None,
 ) -> tuple[FeedbackWithActions, str]:
     """
     Crée un retour, catégorise, exécute le workflow.
@@ -42,6 +44,8 @@ def ingest_feedback(
         urgency=urgency,
         sentiment=sentiment,
         external_ref=external_ref,
+        customer_email=(customer_email or "").strip() or None,
+        customer_phone=(customer_phone or "").strip() or None,
     )
     db.add(fb)
     db.commit()

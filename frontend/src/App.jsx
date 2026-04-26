@@ -79,6 +79,8 @@ export default function App() {
   const [items, setItems] = useState([])
   const [stats, setStats] = useState(null)
   const [source, setSource] = useState('formulaire')
+  const [customerEmail, setCustomerEmail] = useState('')
+  const [customerPhone, setCustomerPhone] = useState('')
   const [rawText, setRawText] = useState('')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState(null)
@@ -91,6 +93,11 @@ export default function App() {
   const [botPreview, setBotPreview] = useState(null)
   const [botLastQuery, setBotLastQuery] = useState('')
   const [botLoading, setBotLoading] = useState(false)
+  const [botDispatchLoading, setBotDispatchLoading] = useState(false)
+  const [botDispatchResult, setBotDispatchResult] = useState(null)
+  const [botEmailInput, setBotEmailInput] = useState('')
+  const [botPhoneInput, setBotPhoneInput] = useState('')
+  const [selectedBotAction, setSelectedBotAction] = useState(null)
   const botResultRef = useRef(null)
   const [detailOpen, setDetailOpen] = useState(false)
   const [detail, setDetail] = useState(null)
@@ -140,10 +147,17 @@ export default function App() {
     try {
       const created = await fetchJSON('/feedbacks', {
         method: 'POST',
-        body: JSON.stringify({ source, raw_text: rawText }),
+        body: JSON.stringify({
+          source,
+          raw_text: rawText,
+          customer_email: customerEmail || null,
+          customer_phone: customerPhone || null,
+        }),
       })
       setLastResult(created)
       setRawText('')
+      setCustomerEmail('')
+      setCustomerPhone('')
       await load()
     } catch (err) {
       setError(err.message)
@@ -211,12 +225,16 @@ export default function App() {
             setBotLoading(true)
             setError(null)
             try {
-              const p = await fetchJSON('/collect/bot/preview', {
+              const p = await fetchJSON('/collect/bot/analyze-with-actions', {
                 method: 'POST',
                 body: JSON.stringify({ text: q }),
               })
               setBotPreview(p)
               setBotLastQuery(q)
+              setBotDispatchResult(null)
+              setBotEmailInput('')
+              setBotPhoneInput('')
+              setSelectedBotAction(null)
             } catch (e) {
               setError(e.message)
             } finally {
@@ -248,6 +266,98 @@ export default function App() {
                       ? 'Moteur : mots-clés uniquement (appel OpenAI en échec — regarde le terminal du backend).'
                       : 'Moteur : mots-clés uniquement (active USE_OLLAMA_CATEGORIZATION=true ou une clé OpenAI).'}
             </p>
+            <h4>Moteur de regles (actions proposees)</h4>
+            <ul className="actions">
+              {botPreview.actions?.map((action, idx) => (
+                <li key={`${action.action_type}-${idx}`}>
+                  <button
+                    type="button"
+                    className="btn ghost"
+                    onClick={() => {
+                      setSelectedBotAction(action)
+                      setBotDispatchResult(null)
+                    }}
+                  >
+                    <span className="badge">{action.action_type}</span> {action.detail}
+                  </button>
+                </li>
+              ))}
+            </ul>
+            {selectedBotAction ? (
+              <p className="meta">
+                Action selectionnee: <strong>{selectedBotAction.action_type}</strong> - {selectedBotAction.title}
+              </p>
+            ) : null}
+            {selectedBotAction?.requires_email ? (
+              <label className="field">
+                <span>Email client</span>
+                <input
+                  type="email"
+                  value={botEmailInput}
+                  onChange={(e) => setBotEmailInput(e.target.value)}
+                  placeholder="client@example.com"
+                />
+              </label>
+            ) : null}
+            {selectedBotAction?.requires_phone ? (
+              <label className="field">
+                <span>Numero client</span>
+                <input
+                  value={botPhoneInput}
+                  onChange={(e) => setBotPhoneInput(e.target.value)}
+                  placeholder="+216XXXXXXXX"
+                />
+              </label>
+            ) : null}
+            <button
+              type="button"
+              className="btn primary"
+              disabled={
+                botDispatchLoading ||
+                !selectedBotAction ||
+                (selectedBotAction.requires_email && !botEmailInput.trim()) ||
+                (selectedBotAction.requires_phone && !botPhoneInput.trim())
+              }
+              onClick={async () => {
+                if (!botPreview || !selectedBotAction) return
+                setBotDispatchLoading(true)
+                setError(null)
+                try {
+                  const res = await fetchJSON('/collect/bot/dispatch-actions', {
+                    method: 'POST',
+                    body: JSON.stringify({
+                      text: botLastQuery || botText,
+                      category: botPreview.category,
+                      urgency: botPreview.urgency,
+                      sentiment: botPreview.sentiment,
+                      selected_action_type: selectedBotAction.action_type,
+                      customer_email: botEmailInput || null,
+                      customer_phone: botPhoneInput || null,
+                    }),
+                  })
+                  setBotDispatchResult(res)
+                } catch (e) {
+                  setError(e.message)
+                } finally {
+                  setBotDispatchLoading(false)
+                }
+              }}
+            >
+              {botDispatchLoading ? 'Execution...' : 'Confirmer et executer'}
+            </button>
+            {botDispatchResult?.sent_actions?.length ? (
+              <>
+                <h4>Execution des actions</h4>
+                <ul className="actions">
+                  {botDispatchResult.sent_actions.map((x, i) => (
+                    <li key={`${x.action_type}-${i}`}>
+                      <span className="badge">{x.action_type}</span>
+                      [{x.status}] {x.detail}
+                    </li>
+                  ))}
+                </ul>
+              </>
+            ) : null}
           </div>
         ) : null}
       </section>
@@ -361,6 +471,23 @@ export default function App() {
               required
             />
           </label>
+          <label className="field">
+            <span>Email client (reel)</span>
+            <input
+              type="email"
+              value={customerEmail}
+              onChange={(e) => setCustomerEmail(e.target.value)}
+              placeholder="client@example.com"
+            />
+          </label>
+          <label className="field">
+            <span>Telephone client (reel)</span>
+            <input
+              value={customerPhone}
+              onChange={(e) => setCustomerPhone(e.target.value)}
+              placeholder="+216XXXXXXXX"
+            />
+          </label>
           <button type="submit" className="btn primary" disabled={loading}>
             {loading ? 'Traitement…' : 'Enregistrer et analyser'}
           </button>
@@ -470,6 +597,10 @@ export default function App() {
                   <span className="badge muted">{detail.source}</span> · {formatDate(detail.created_at)}
                 </p>
                 <p className="modal-body-text">{detail.raw_text}</p>
+                <p className="meta">
+                  <strong>Email client :</strong> {detail.customer_email || '—'} · <strong>Telephone client :</strong>{' '}
+                  {detail.customer_phone || '—'}
+                </p>
                 <p className="meta">
                   <strong>Catégorie :</strong> {detail.category} · <strong>Urgence :</strong> {detail.urgency} ·{' '}
                   <strong>Sentiment :</strong> {detail.sentiment}

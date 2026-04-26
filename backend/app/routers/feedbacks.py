@@ -52,5 +52,7 @@ def create_feedback(payload: FeedbackCreate, db: Session = Depends(get_db)):
         source=payload.source,
         raw_text=payload.raw_text,
         external_ref=None,
+        customer_email=payload.customer_email,
+        customer_phone=payload.customer_phone,
     )
     return result
