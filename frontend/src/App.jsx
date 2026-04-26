@@ -336,6 +336,7 @@ export default function App() {
                     }),
                   })
                   setBotDispatchResult(res)
+                  await load()
                 } catch (e) {
                   setError(e.message)
                 } finally {

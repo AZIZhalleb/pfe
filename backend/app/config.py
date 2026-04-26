@@ -46,15 +46,12 @@ class Settings(BaseSettings):
 
     # SMS (optionnel) : mode simulation par défaut
     sms_enabled: bool = False
-    sms_provider: str = "twilio"  # twilio | infobip
+    sms_provider: str = "vonage"  # vonage
     sms_sender: str = "ServiceClient"
     sms_default_to: str = ""
-    twilio_account_sid: str = ""
-    twilio_auth_token: str = ""
-    twilio_from_number: str = ""
-    infobip_base_url: str = ""
-    infobip_api_key: str = ""
-    infobip_from: str = ""
+    vonage_api_key: str = ""
+    vonage_api_secret: str = ""
+    vonage_from: str = ""
 
 
 settings = Settings()

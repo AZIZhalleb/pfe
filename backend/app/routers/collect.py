@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.database import get_db
-from app.models import Feedback
+from app.models import Feedback, WorkflowLog
 from app.schemas import (
     BotAnalysisWithActionsOut,
     BotPreviewIn,
@@ -24,6 +24,17 @@ from app.services.notifications import send_excuse_email_if_configured, send_exc
 from app.services.rules_engine import evaluate_workflow_actions
 
 router = APIRouter()
+
+
+def _status_from_delivery_detail(detail: str) -> str:
+    t = (detail or "").lower()
+    if "échec" in t or "echec" in t or "failed" in t or "erreur" in t:
+        return "failed"
+    if "simulation" in t:
+        return "simulated"
+    if "soumis a vonage" in t or "accepte par l'api" in t:
+        return "accepted"
+    return "processed"
 
 
 def _pick_text_row(row: dict[str, str]) -> str | None:
@@ -117,10 +128,10 @@ def bot_analyze_with_actions(body: BotPreviewIn):
 
 
 @router.post("/bot/dispatch-actions", response_model=WorkflowDispatchOut)
-def bot_dispatch_actions(payload: WorkflowDispatchPreviewIn):
+def bot_dispatch_actions(payload: WorkflowDispatchPreviewIn, db: Session = Depends(get_db)):
     """
-    Exécute les actions email/SMS réelles (si configurées) pour une analyse bot,
-    sans créer de feedback en base.
+    Exécute les actions email/SMS réelles (si configurées) pour une analyse bot
+    et enregistre le résultat dans l'historique.
     """
     actions = evaluate_workflow_actions(payload.category, payload.urgency, payload.sentiment)
     selected = (payload.selected_action_type or "").strip().lower()
@@ -156,7 +167,13 @@ def bot_dispatch_actions(payload: WorkflowDispatchPreviewIn):
                 )
                 continue
             detail = send_excuse_email_if_configured(fake_feedback)
-            results.append(WorkflowDispatchActionResult(action_type="email", status="processed", detail=detail))
+            results.append(
+                WorkflowDispatchActionResult(
+                    action_type="email",
+                    status=_status_from_delivery_detail(detail),
+                    detail=detail,
+                )
+            )
         elif at == "sms":
             if not fake_feedback.customer_phone and not (settings.sms_default_to or "").strip():
                 results.append(
@@ -168,7 +185,13 @@ def bot_dispatch_actions(payload: WorkflowDispatchPreviewIn):
                 )
                 continue
             detail = send_excuse_sms_if_configured(fake_feedback)
-            results.append(WorkflowDispatchActionResult(action_type="sms", status="processed", detail=detail))
+            results.append(
+                WorkflowDispatchActionResult(
+                    action_type="sms",
+                    status=_status_from_delivery_detail(detail),
+                    detail=detail,
+                )
+            )
         elif at == "promo":
             results.append(
                 WorkflowDispatchActionResult(
@@ -193,6 +216,30 @@ def bot_dispatch_actions(payload: WorkflowDispatchPreviewIn):
                     detail=action["detail"],
                 )
             )
+    # Persist bot action execution so it appears in the History panel.
+    fb = Feedback(
+        source="bot_assistant",
+        raw_text=payload.text.strip(),
+        category=payload.category.strip(),
+        urgency=payload.urgency.strip(),
+        sentiment=payload.sentiment.strip(),
+        customer_email=(payload.customer_email or "").strip() or None,
+        customer_phone=(payload.customer_phone or "").strip() or None,
+    )
+    db.add(fb)
+    db.commit()
+    db.refresh(fb)
+
+    for item in results:
+        db.add(
+            WorkflowLog(
+                feedback_id=fb.id,
+                action_type=item.action_type,
+                detail=f"[{item.status}] {item.detail}",
+            )
+        )
+    db.commit()
+
     return WorkflowDispatchOut(sent_actions=results)
 
 

@@ -68,62 +68,53 @@ def send_excuse_sms_if_configured(feedback: Feedback) -> str:
         )
     if not to_addr:
         return "SMS activé mais SMS_DEFAULT_TO manquant — envoi ignoré."
-    provider = (settings.sms_provider or "twilio").strip().lower()
+    provider = (settings.sms_provider or "vonage").strip().lower()
+    if provider != "vonage":
+        return "Provider SMS non supporté. Configurez SMS_PROVIDER=vonage."
     body = (
         f"Orange: Nous sommes desoles pour la gene occasionnee (ref #{feedback.id}). "
         "Notre equipe vous recontacte rapidement."
     )
 
-    if provider == "infobip":
-        base_url = (settings.infobip_base_url or "").strip().rstrip("/")
-        api_key = (settings.infobip_api_key or "").strip()
-        from_id = (settings.infobip_from or "").strip() or (settings.sms_sender or "ServiceClient").strip()[:11]
-        if not base_url or not api_key:
-            return "Infobip non configuré (INFOBIP_BASE_URL / INFOBIP_API_KEY) — simulation recommandée."
-        url = f"{base_url}/sms/2/text/advanced"
-        payload = {"messages": [{"from": from_id, "destinations": [{"to": to_addr}], "text": body}]}
-        headers = {"Authorization": f"App {api_key}", "Content-Type": "application/json", "Accept": "application/json"}
-        try:
-            with httpx.Client(timeout=30) as client:
-                resp = client.post(url, headers=headers, json=payload)
-            if resp.status_code >= 400:
-                details = ""
-                try:
-                    details = resp.json().get("requestError", {}).get("serviceException", {}).get("text", "")
-                except ValueError:
-                    details = ""
-                suffix = f": {details}" if details else ""
-                return f"Echec envoi SMS Infobip ({resp.status_code}){suffix} — relance manuelle."
-            return f"SMS d’excuse envoye via Infobip vers {to_addr}."
-        except OSError as e:
-            return f"Echec envoi SMS Infobip ({e!s}) — relance manuelle."
-
-    sid = (settings.twilio_account_sid or "").strip()
-    token = (settings.twilio_auth_token or "").strip()
-    from_number = (settings.twilio_from_number or "").strip()
-    if not sid or not token or not from_number:
+    api_key = (settings.vonage_api_key or "").strip()
+    api_secret = (settings.vonage_api_secret or "").strip()
+    from_id = (settings.vonage_from or "").strip() or (settings.sms_sender or "ServiceClient").strip()[:11]
+    if not api_key or not api_secret or not from_id:
         sender = (settings.sms_sender or "ServiceClient").strip()[:11]
         return (
             f"SMS d’excuse envoyé (simulation) depuis {sender} "
-            f"vers {to_addr} — configurez Twilio ou Infobip pour envoi réel."
+            f"vers {to_addr} — configurez Vonage pour envoi réel."
         )
 
-    url = f"https://api.twilio.com/2010-04-01/Accounts/{sid}/Messages.json"
+    url = "https://rest.nexmo.com/sms/json"
     try:
         with httpx.Client(timeout=30) as client:
             resp = client.post(
                 url,
-                auth=(sid, token),
-                data={"To": to_addr, "From": from_number, "Body": body},
+                data={
+                    "api_key": api_key,
+                    "api_secret": api_secret,
+                    "to": to_addr,
+                    "from": from_id,
+                    "text": body,
+                },
             )
         if resp.status_code >= 400:
             details = ""
             try:
-                details = resp.json().get("message", "")
+                details = resp.json().get("messages", [{}])[0].get("error-text", "")
             except ValueError:
                 details = ""
             suffix = f": {details}" if details else ""
-            return f"Echec envoi SMS Twilio ({resp.status_code}){suffix} — relance manuelle."
-        return f"SMS d’excuse envoye via Twilio vers {to_addr}."
+            return f"Echec envoi SMS Vonage ({resp.status_code}){suffix} — relance manuelle."
+        payload = resp.json()
+        status_code = str(payload.get("messages", [{}])[0].get("status", ""))
+        if status_code and status_code != "0":
+            details = payload.get("messages", [{}])[0].get("error-text", "Erreur Vonage")
+            return f"Echec envoi SMS Vonage (status {status_code}: {details}) — relance manuelle."
+        return (
+            f"SMS soumis a Vonage vers {to_addr} (accepte par l'API). "
+            "Le statut final de livraison depend de l'operateur."
+        )
     except OSError as e:
-        return f"Echec envoi SMS Twilio ({e!s}) — relance manuelle."
+        return f"Echec envoi SMS Vonage ({e!s}) — relance manuelle."
