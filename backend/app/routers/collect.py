@@ -13,28 +13,94 @@ from app.schemas import (
     BotPreviewOut,
     CsvImportSummary,
     FacebookCollectSummary,
-    WorkflowDispatchActionResult,
+    FacebookSeleniumCollectIn,
+    FacebookSeleniumScrapeOut,
+    ScrapedCommentItem,
     WorkflowDispatchOut,
     WorkflowDispatchPreviewIn,
 )
 from app.services.categorize import categorize_text_detail
 from app.services.facebook_collect import FacebookGraphError, fetch_latest_published_post, iter_comment_messages
 from app.services.ingest import ingest_feedback
-from app.services.notifications import send_excuse_email_if_configured, send_excuse_sms_if_configured
+from app.services.social_scrape import (
+    FacebookSeleniumError,
+    scrape_facebook_post_comments_selenium,
+    selenium_comment_external_ref,
+    split_scraped_block_for_display,
+)
 from app.services.rules_engine import evaluate_workflow_actions
+from app.services.workflow_dispatch import run_dispatch_actions_on_feedback
 
 router = APIRouter()
 
 
-def _status_from_delivery_detail(detail: str) -> str:
-    t = (detail or "").lower()
-    if "échec" in t or "echec" in t or "failed" in t or "erreur" in t:
-        return "failed"
-    if "simulation" in t:
-        return "simulated"
-    if "soumis a vonage" in t or "accepte par l'api" in t:
-        return "accepted"
-    return "processed"
+def _facebook_selenium_post_url(body: FacebookSeleniumCollectIn | None) -> str:
+    return ((body.post_url if body else None) or "").strip() or (settings.facebook_selenium_post_url or "").strip()
+
+
+@router.post("/facebook/selenium-scrape", response_model=FacebookSeleniumScrapeOut)
+def scrape_facebook_selenium_only(
+    body: FacebookSeleniumCollectIn | None = None,
+):
+    """
+    Scrape uniquement : retourne les commentaires visibles **sans** les enregistrer.
+    Chaque entrée inclut un `external_ref` stable pour `POST /feedbacks` (catégorisation + workflow).
+    """
+    post_url = _facebook_selenium_post_url(body)
+    if not post_url:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=(
+                "URL du post manquante. Saisissez l’URL dans l’interface ou définissez "
+                "FACEBOOK_SELENIUM_POST_URL dans backend/.env."
+            ),
+        )
+
+    try:
+        preview_struct, messages = scrape_facebook_post_comments_selenium(
+            post_url,
+            headless=settings.facebook_selenium_headless,
+            max_scrolls=settings.facebook_selenium_max_scrolls,
+            scroll_pause_sec=settings.facebook_selenium_scroll_pause_sec,
+            skip_first_article=settings.facebook_selenium_skip_first_article,
+            chrome_user_data_dir=settings.facebook_selenium_chrome_user_data_dir,
+        )
+    except FacebookSeleniumError as e:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=str(e),
+        ) from e
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Selenium / navigateur: {e!s}",
+        ) from e
+
+    prev_author = preview_struct.author if preview_struct else None
+    prev_body = preview_struct.body if preview_struct else None
+    prev_one = (prev_body or prev_author or "").strip() or None
+    if prev_one and len(prev_one) > 280:
+        prev_one = prev_one[:277] + "…"
+
+    comments = []
+    for m in messages:
+        d = split_scraped_block_for_display(m)
+        comments.append(
+            ScrapedCommentItem(
+                text=m,
+                external_ref=selenium_comment_external_ref(m),
+                display_author=d.author,
+                display_body=d.body,
+            )
+        )
+
+    return FacebookSeleniumScrapeOut(
+        post_preview=prev_one,
+        post_preview_author=prev_author,
+        post_preview_body=prev_body,
+        comments_total=len(comments),
+        comments=comments,
+    )
 
 
 def _pick_text_row(row: dict[str, str]) -> str | None:
@@ -153,69 +219,7 @@ def bot_dispatch_actions(payload: WorkflowDispatchPreviewIn, db: Session = Depen
         customer_phone=(payload.customer_phone or "").strip() or None,
     )
 
-    results: list[WorkflowDispatchActionResult] = []
-    for action in actions:
-        at = action["action_type"]
-        if at == "email":
-            if not fake_feedback.customer_email and not (settings.smtp_to or "").strip():
-                results.append(
-                    WorkflowDispatchActionResult(
-                        action_type="email",
-                        status="missing_input",
-                        detail="Email requis: saisissez une adresse email client.",
-                    )
-                )
-                continue
-            detail = send_excuse_email_if_configured(fake_feedback)
-            results.append(
-                WorkflowDispatchActionResult(
-                    action_type="email",
-                    status=_status_from_delivery_detail(detail),
-                    detail=detail,
-                )
-            )
-        elif at == "sms":
-            if not fake_feedback.customer_phone and not (settings.sms_default_to or "").strip():
-                results.append(
-                    WorkflowDispatchActionResult(
-                        action_type="sms",
-                        status="missing_input",
-                        detail="Numero requis: saisissez un numero client.",
-                    )
-                )
-                continue
-            detail = send_excuse_sms_if_configured(fake_feedback)
-            results.append(
-                WorkflowDispatchActionResult(
-                    action_type="sms",
-                    status=_status_from_delivery_detail(detail),
-                    detail=detail,
-                )
-            )
-        elif at == "promo":
-            results.append(
-                WorkflowDispatchActionResult(
-                    action_type="promo",
-                    status="processed",
-                    detail=action["detail"],
-                )
-            )
-        elif at == "alert_call":
-            results.append(
-                WorkflowDispatchActionResult(
-                    action_type="alert_call",
-                    status="processed",
-                    detail=action["detail"],
-                )
-            )
-        else:
-            results.append(
-                WorkflowDispatchActionResult(
-                    action_type="none",
-                    status="skipped",
-                    detail=action["detail"],
-                )
-            )
+    results = run_dispatch_actions_on_feedback(fake_feedback, actions)
     # Persist bot action execution so it appears in the History panel.
     fb = Feedback(
         source="bot_assistant",
@@ -314,6 +318,90 @@ def collect_facebook_latest_post_comments(db: Session = Depends(get_db)):
     return FacebookCollectSummary(
         post_id=post_id,
         post_preview=preview or None,
+        comments_total=comments_total,
+        imported=imported,
+        skipped=skipped,
+        feedbacks=created_items,
+    )
+
+
+@router.post("/facebook/selenium-post-comments", response_model=FacebookCollectSummary)
+def collect_facebook_selenium_post_comments(
+    db: Session = Depends(get_db),
+    body: FacebookSeleniumCollectIn | None = None,
+):
+    """
+    Charge l’URL du post avec **Chrome + Selenium**, fait défiler la page,
+    extrait les textes des blocs « article » (voir module `social_scrape`) et ingère chaque bloc
+    comme un `Feedback` (référence stable `fb_sel:<sha256>`).
+
+    L’URL peut être envoyée en JSON : `{"post_url": "https://www.facebook.com/.../posts/..."}`.
+    Sinon, valeur par défaut : `FACEBOOK_SELENIUM_POST_URL` dans `.env`.
+
+    Nécessite Chrome installé. Si Facebook exige une connexion, configurez
+    `FACEBOOK_SELENIUM_CHROME_USER_DATA_DIR` avec le dossier profil d’une session déjà connectée
+    (fermer Chrome avant le test).
+    """
+    post_url = _facebook_selenium_post_url(body)
+    if not post_url:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=(
+                "URL du post manquante. Saisissez l’URL dans l’interface ou définissez "
+                "FACEBOOK_SELENIUM_POST_URL dans backend/.env."
+            ),
+        )
+
+    try:
+        preview_struct, messages = scrape_facebook_post_comments_selenium(
+            post_url,
+            headless=settings.facebook_selenium_headless,
+            max_scrolls=settings.facebook_selenium_max_scrolls,
+            scroll_pause_sec=settings.facebook_selenium_scroll_pause_sec,
+            skip_first_article=settings.facebook_selenium_skip_first_article,
+            chrome_user_data_dir=settings.facebook_selenium_chrome_user_data_dir,
+        )
+    except FacebookSeleniumError as e:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=str(e),
+        ) from e
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Selenium / navigateur: {e!s}",
+        ) from e
+
+    imported = 0
+    skipped = 0
+    created_items = []
+    comments_total = len(messages)
+
+    for msg in messages:
+        ext = selenium_comment_external_ref(msg)
+        item, st = ingest_feedback(
+            db,
+            source="facebook_selenium",
+            raw_text=msg,
+            external_ref=ext,
+        )
+        if st == "created":
+            imported += 1
+            created_items.append(item)
+        else:
+            skipped += 1
+
+    prev_author = preview_struct.author if preview_struct else None
+    prev_body = preview_struct.body if preview_struct else None
+    prev_one = (prev_body or prev_author or "").strip() or None
+    if prev_one and len(prev_one) > 280:
+        prev_one = prev_one[:277] + "…"
+
+    return FacebookCollectSummary(
+        post_id=None,
+        post_preview=prev_one,
+        post_preview_author=prev_author,
+        post_preview_body=prev_body,
         comments_total=comments_total,
         imported=imported,
         skipped=skipped,

@@ -4,8 +4,18 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.models import Feedback, WorkflowLog
-from app.schemas import FeedbackCreate, FeedbackRead, FeedbackWithActions, StatsSummary, WorkflowLogRead
+from app.schemas import (
+    FeedbackCreate,
+    FeedbackDispatchIn,
+    FeedbackRead,
+    FeedbackWithActions,
+    StatsSummary,
+    WorkflowDispatchOut,
+    WorkflowLogRead,
+)
 from app.services.ingest import ingest_feedback
+from app.services.rules_engine import evaluate_workflow_actions
+from app.services.workflow_dispatch import run_dispatch_actions_on_feedback
 
 router = APIRouter()
 
@@ -51,8 +61,59 @@ def create_feedback(payload: FeedbackCreate, db: Session = Depends(get_db)):
         db,
         source=payload.source,
         raw_text=payload.raw_text,
-        external_ref=None,
+        external_ref=payload.external_ref,
         customer_email=payload.customer_email,
         customer_phone=payload.customer_phone,
     )
     return result
+
+
+@router.post("/{feedback_id}/dispatch-action", response_model=WorkflowDispatchOut)
+def dispatch_action_on_feedback(
+    feedback_id: int,
+    body: FeedbackDispatchIn,
+    db: Session = Depends(get_db),
+):
+    """
+    Relance une action du workflow (e-mail, SMS, etc.) pour un retour existant
+    et ajoute des entrées dans l’historique (`WorkflowLog`).
+    """
+    fb = db.get(Feedback, feedback_id)
+    if not fb:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Feedback introuvable")
+
+    sel = body.action_type.strip().lower()
+    if not sel:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="action_type requis (ex. email, sms).",
+        )
+
+    if body.customer_email is not None:
+        e = body.customer_email.strip()
+        fb.customer_email = e or None
+    if body.customer_phone is not None:
+        p = body.customer_phone.strip()
+        fb.customer_phone = p or None
+    db.commit()
+    db.refresh(fb)
+
+    actions_all = evaluate_workflow_actions(fb.category, fb.urgency, fb.sentiment)
+    actions = [a for a in actions_all if a.get("action_type", "").lower() == sel]
+    if not actions:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"L'action « {sel} » n'est pas prévue pour ce retour (catégorie / urgence / sentiment).",
+        )
+
+    results = run_dispatch_actions_on_feedback(fb, actions)
+    for item in results:
+        db.add(
+            WorkflowLog(
+                feedback_id=fb.id,
+                action_type=item.action_type,
+                detail=f"[{item.status}] {item.detail}",
+            )
+        )
+    db.commit()
+    return WorkflowDispatchOut(sent_actions=results)
