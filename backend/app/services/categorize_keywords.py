@@ -153,6 +153,11 @@ STRONG_NEGATIVE: tuple[str, ...] = (
     "رفض",
     "ماعادش",
     "موش باهي",
+    "wala basif",
+    "wala haka",
+    "w basif",
+    "mesh normal",
+    "mouch normal",
 )
 
 
@@ -238,6 +243,23 @@ def categorize_keywords(text: str) -> tuple[str, str, str]:
             "crash",
             "blok",
             "bloque",
+            "5g",
+            "4g",
+            "3g",
+            "khg",
+            "wifi",
+            "wi-fi",
+            "connexion",
+            "debit",
+            "débit",
+            "forfait",
+            "coupure",
+            "internet",
+            "reseau",
+            "réseau",
+            "rupture",
+            "lenteur",
+            "lent",
         )
     ):
         category = "produit_technique"

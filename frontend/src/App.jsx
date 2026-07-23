@@ -1,7 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import Lottie from 'lottie-react'
+import AppNav, { SECTION_IDS } from './AppNav.jsx'
+import scrapeLoadingAnimation from './assets/scrape-loading.json'
 import './App.css'
 
 const API_BASE = import.meta.env.VITE_API_URL ?? 'http://127.0.0.1:18080'
+const DEFAULT_FACEBOOK_WATCH_SOURCE = 'https://www.facebook.com/groups/191265956175341'
 
 async function fetchJSON(path, options) {
   let res
@@ -58,14 +62,41 @@ function formatDate(iso) {
   }
 }
 
-/** Actions pour lesquelles l’UI peut proposer un bouton « relancer » (e-mail / SMS). */
+/** Source enregistrée par l’API (openai, ollama, keywords…) — utile si Chrome et Cursor diffèrent. */
+function categorizationSourceSuffix(row) {
+  const s = row?.categorization_source
+  if (!s) return null
+  return (
+    <>
+      {' '}
+      · <span className="cat-source">Moteur : {s}</span>
+    </>
+  )
+}
+
+/** Actions pour lesquelles l’UI peut proposer un bouton « relancer ». */
 function fbDispatchableActionTypes(workflowLogs) {
   const out = new Set()
   for (const log of workflowLogs || []) {
     const t = String(log.action_type || '').toLowerCase()
-    if (t === 'email' || t === 'sms') out.add(t)
+    if (t === 'email' || t === 'sms' || t === 'promo') out.add(t)
   }
   return [...out]
+}
+
+/** Affichage compact: garde la dernière occurrence de chaque action. */
+function compactWorkflowLogs(workflowLogs) {
+  const logs = Array.isArray(workflowLogs) ? workflowLogs : []
+  const seen = new Set()
+  const out = []
+  for (let i = logs.length - 1; i >= 0; i -= 1) {
+    const log = logs[i]
+    const t = String(log?.action_type || '').toLowerCase()
+    if (!t || seen.has(t)) continue
+    seen.add(t)
+    out.push(log)
+  }
+  return out.reverse()
 }
 
 /** Retire dates relatives « 1 j », Like, Reply, etc. (aligné sur le backend). */
@@ -200,6 +231,124 @@ function firstTwoTokensLookLikeGivenName(w0, w1) {
   return cap(w0) && cap(w1)
 }
 
+const FB_BADGE_WORDS = new Set([
+  'fan',
+  'fans',
+  'rising',
+  'top',
+  'super',
+  'loyal',
+  'star',
+  'badge',
+  'contributor',
+  'supporter',
+  'ambassador',
+])
+
+const FB_BADGE_PHRASES = new Set([
+  'rising fan',
+  'top fan',
+  'super fan',
+  'loyal fan',
+  'star fan',
+  'fan de la page',
+  'top contributor',
+  'super supporter',
+])
+
+const LEADING_BODY_NOISE = new Set([
+  'montant',
+  'rising',
+  'top',
+  'super',
+  'loyal',
+  'fan',
+  'fans',
+  'badge',
+  'contributor',
+  'supporter',
+  'verified',
+  'vérifié',
+  'verifie',
+])
+
+function isFbBadgeLabel(text) {
+  if (text == null || !String(text).trim()) return false
+  const t = String(text).trim().replace(/\s+/g, ' ').toLowerCase()
+  if (FB_BADGE_PHRASES.has(t)) return true
+  if (FB_BADGE_WORDS.has(t)) return true
+  const words = t.split(' ')
+  if (words.length === 2 && ['rising', 'top', 'super', 'loyal', 'star'].includes(words[0]) && ['fan', 'fans'].includes(words[1])) {
+    return true
+  }
+  if (words.length <= 3 && words.every((w) => FB_BADGE_WORDS.has(w) || ['de', 'la', 'le', 'page'].includes(w))) {
+    return true
+  }
+  return false
+}
+
+function stripLeadingBodyNoiseWords(words) {
+  const w = [...words]
+  while (w.length && LEADING_BODY_NOISE.has(w[0].toLowerCase())) w.shift()
+  while (w.length >= 2 && isFbBadgeLabel(`${w[0]} ${w[1]}`)) w.splice(0, 2)
+  while (w.length && isFbBadgeLabel(w[0])) w.shift()
+  return w
+}
+
+const COMMENT_START_WORDS = new Set([
+  'merci',
+  'bonjour',
+  'bonsoir',
+  'salut',
+  'slm',
+  'slt',
+  'cc',
+  'bjr',
+  'please',
+  'svp',
+  'stp',
+  'blhi',
+  'belhi',
+  'kifech',
+  'kifach',
+  'kifash',
+  'chno',
+  'aide',
+  'help',
+  'pourquoi',
+  'problem',
+  'probleme',
+  'souci',
+  'plainte',
+])
+
+function tokenIsLatinDisplayNamePart(w) {
+  const t = (w || '').trim()
+  if (t.length < 2 || t.length > 48) return false
+  const low = t.toLowerCase()
+  if (COMMENT_START_WORDS.has(low) || FB_BADGE_WORDS.has(low)) return false
+  const { lat, ar } = scriptLetterCounts(t)
+  if (ar > 0 && lat === 0) return false
+  if (ar > lat) return false
+  if (!/[A-Za-z\u0600-\u06FF]/.test(t)) return false
+  // Arabizi (N7eb, 3lech, 5g) appartient au commentaire, pas au nom Facebook.
+  if (/\d/.test(t)) return false
+  if (t[0] === t[0].toLowerCase() && t[0] !== t[0].toUpperCase()) return false
+  return t[0] === t[0].toUpperCase()
+}
+
+function guessAuthorPrefixLen(words) {
+  if (!words.length) return 0
+  let n = 0
+  for (let i = 0; i < words.length && i < 3; i += 1) {
+    if (tokenIsLatinDisplayNamePart(words[i])) n = i + 1
+    else break
+  }
+  if (n === 0) return 0
+  if (n >= words.length) return Math.min(words.length, 3)
+  return n
+}
+
 function tailPairLooksLikeBadSplit(rest, lastTwo, words, full) {
   if (words.length < 4) return false
   const lt = (lastTwo || '').trim()
@@ -218,9 +367,22 @@ function splitSeleniumLineFallback(text) {
   if (!text || typeof text !== 'string') return { author: null, body: null }
   let cleaned = stripFbTrailingChrome(text.trim())
   cleaned = cleaned.replace(/\s+\d{1,6}$/, '').trim().replace(/\s+/g, ' ')
-  const words = trimTrailingMetaTokens(cleaned.split(' ').filter(Boolean))
+  let words = trimTrailingMetaTokens(cleaned.split(' ').filter(Boolean))
+  words = stripLeadingBodyNoiseWords(words)
   const full = cleaned
   if (!words.length) return { author: null, body: null }
+
+  const nName = guessAuthorPrefixLen(words)
+  if (nName > 0 && nName < words.length) {
+    return {
+      author: words.slice(0, nName).join(' '),
+      body: words.slice(nName).join(' ') || null,
+    }
+  }
+  if (nName > 0 && nName === words.length) {
+    return { author: words.join(' '), body: null }
+  }
+
   if (words.length >= 3) {
     const rest = words.slice(0, -2).join(' ')
     const lastTwo = words.slice(-2).join(' ')
@@ -244,6 +406,37 @@ function splitSeleniumLineFallback(text) {
     return { author: null, body: words[0] }
   }
   return { author: null, body: null }
+}
+
+function refineScrapedAuthorBody(author, body, raw) {
+  let a = author != null && String(author).trim() ? String(author).trim() : null
+  let b = body != null && String(body).trim() ? String(body).trim() : null
+  if (a && isFbBadgeLabel(a)) a = null
+
+  if (!a && (b || (raw && String(raw).trim()))) {
+    let cleaned = stripFbTrailingChrome((b || raw || '').trim())
+    cleaned = cleaned.replace(/\s+\d{1,6}$/, '').trim().replace(/\s+/g, ' ')
+    let words = stripLeadingBodyNoiseWords(trimTrailingMetaTokens(cleaned.split(' ').filter(Boolean)))
+    const n = guessAuthorPrefixLen(words)
+    if (n > 0 && n < words.length) {
+      a = words.slice(0, n).join(' ')
+      b = words.slice(n).join(' ') || null
+    } else if (!b && raw) {
+      const collapsed = splitSeleniumLineFallback(raw)
+      if (collapsed.author && !isFbBadgeLabel(collapsed.author)) {
+        a = collapsed.author
+        b = collapsed.body
+      }
+    }
+  }
+
+  if (a && b) {
+    if (b.startsWith(a)) b = b.slice(a.length).trim().replace(/\s+/g, ' ')
+    b = stripLeadingBodyNoiseWords(b.split(' ')).join(' ')
+    if (b.startsWith(a)) b = b.slice(a.length).trim().replace(/\s+/g, ' ')
+  }
+  if (a && isFbBadgeLabel(a)) a = null
+  return { author: a, body: b }
 }
 
 /** True si le texte ressemble à une date FB ou à un bouton (pas un vrai commentaire). */
@@ -302,25 +495,196 @@ async function sha256HexPrefix(text, len = 40) {
 
 /** Affichage liste : champs API ou même heuristique que le backend sur `text`. */
 function scrapedCommentDisplay(item) {
+  const isHiddenAuthor = (name) => {
+    const n = (name || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .trim()
+      .toLowerCase()
+    return n === 'auteur orange'
+  }
+
   const fb = splitSeleniumLineFallback(item.text)
-  const user = (item.display_author ?? fb.author)?.trim() || '—'
-  const body = (item.display_body ?? fb.body ?? item.text)?.trim() || '—'
-  return { user, body }
+  let user = (item.display_author ?? fb.author)?.trim() || null
+  let body = (item.display_body ?? fb.body ?? item.text)?.trim() || null
+  const refined = refineScrapedAuthorBody(user, body, item.text)
+  const cleanUser = refined.author?.trim() || '—'
+  const hideRow = cleanUser !== '—' && isHiddenAuthor(cleanUser)
+  return {
+    user: cleanUser,
+    showUser: cleanUser !== '—' && !isHiddenAuthor(cleanUser),
+    hideRow,
+    body: refined.body?.trim() || '—',
+  }
 }
 
-function StatBlock({ title, mapObj }) {
-  const entries = Object.entries(mapObj || {})
+function messengerUrlFromFacebookProfile(profileUrl) {
+  if (!profileUrl) return null
+  try {
+    const profile = new URL(profileUrl)
+    const profileId =
+      profile.pathname.toLowerCase() === '/profile.php'
+        ? profile.searchParams.get('id')
+        : profile.pathname.replace(/^\/|\/$/g, '')
+    if (!profileId || profileId.includes('/')) return null
+    return `https://www.facebook.com/messages/t/${encodeURIComponent(profileId)}`
+  } catch {
+    return null
+  }
+}
+
+function cleanWatchDisplayText(value) {
+  const lines = String(value || '')
+    .split('\n')
+    .map((line) => line.trim().replace(/\*\*/g, '').replace(/\s*…\s*See more\s*$/i, ''))
+  return lines
+    .filter((line, index) => {
+      const isGroupMemberSuggestion = /^(?:and\s+)?\d+\s+(?:friends|amis)\s+are\s+members\.?$/i.test(line)
+      const nextIsGroupMemberSuggestion = /^(?:and\s+)?\d+\s+(?:friends|amis)\s+are\s+members\.?$/i.test(
+        lines[index + 1] || '',
+      )
+      return (
+        line.length > 2 &&
+        !/^(comment as|reply|share|add friend)\b/i.test(line) &&
+        !/^\d+$/.test(line) &&
+        !isGroupMemberSuggestion &&
+        !nextIsGroupMemberSuggestion &&
+        !/^(?:\d+\s+)?followers?$/i.test(line) &&
+        !/^\d+\s+mutual friends?$/i.test(line)
+      )
+    })
+    .join('\n')
+    .trim()
+}
+
+const DASHBOARD_LABELS = {
+  category: {
+    paiement: 'Paiement',
+    logistique: 'Logistique',
+    produit_technique: 'Produit / technique',
+    relation_client: 'Relation client',
+    autre: 'Autre',
+    '—': 'Non classé',
+  },
+  urgency: {
+    basse: 'Basse',
+    moyenne: 'Moyenne',
+    haute: 'Haute',
+    '—': 'Non classé',
+  },
+  sentiment: {
+    positif: 'Positif',
+    'négatif': 'Négatif',
+    negatif: 'Négatif',
+    negative: 'Négatif',
+    neutre: 'Neutre',
+    '—': 'Non classé',
+  },
+  source: {
+    facebook_scrape: 'Facebook (scrape)',
+    facebook_selenium: 'Facebook (Selenium)',
+    facebook: 'Facebook (API)',
+    formulaire: 'Formulaire',
+    csv: 'Import CSV',
+    bot_assistant: 'Assistant bot',
+    bot_preview: 'Aperçu bot',
+    '—': 'Autre',
+  },
+}
+
+function dashboardLabel(kind, key) {
+  return DASHBOARD_LABELS[kind]?.[key] ?? key.replace(/_/g, ' ')
+}
+
+const STAT_FIELD_BY_KIND = {
+  category: 'category',
+  urgency: 'urgency',
+  sentiment: 'sentiment',
+  source: 'source',
+}
+
+function isNegativeSentiment(value) {
+  const s = (value || '').trim().toLowerCase()
+  return s === 'négatif' || s === 'negatif' || s === 'negative'
+}
+
+function feedbackMatchesFilter(feedback, filter) {
+  if (!filter) return true
+  const { field, value } = filter
+  if (field === 'created_at' && value === '__last_7_days__') {
+    if (!feedback.created_at) return false
+    const created = new Date(feedback.created_at)
+    const limit = new Date()
+    limit.setDate(limit.getDate() - 7)
+    return created >= limit
+  }
+  if (field === 'sentiment' && value === '__negative__') {
+    return isNegativeSentiment(feedback.sentiment)
+  }
+  const actual = feedback[field] ?? '—'
+  return actual === value
+}
+
+function StatBlock({ title, mapObj, labelKind, grandTotal, onItemClick }) {
+  const entries = Object.entries(mapObj || {}).sort((a, b) => b[1] - a[1])
   if (entries.length === 0) return null
+  const base = grandTotal > 0 ? grandTotal : entries.reduce((sum, [, v]) => sum + v, 0)
   return (
     <div className="stat-block">
       <h4>{title}</h4>
       <ul className="stat-list">
-        {entries.map(([k, v]) => (
+        {entries.map(([k, v]) => {
+          const pct = base > 0 ? Math.round((v / base) * 100) : 0
+          const label = dashboardLabel(labelKind, k)
+          return (
           <li key={k}>
-            <span>{k}</span> <strong>{v}</strong>
+              <button
+                type="button"
+                className="stat-list-btn"
+                title={`Voir dans l’historique : ${label}`}
+                onClick={() => onItemClick?.(k, label)}
+              >
+                <div className="stat-row-head">
+                  <span className="stat-row-label">{label}</span>
+                  <span className="stat-row-value">
+                    <strong>{v}</strong>
+                    <span className="stat-row-pct">{pct}%</span>
+                  </span>
+                </div>
+                <div className="stat-bar-track" aria-hidden>
+                  <div className="stat-bar-fill" style={{ width: `${pct}%` }} />
+                </div>
+              </button>
           </li>
-        ))}
+          )
+        })}
       </ul>
+    </div>
+  )
+}
+
+function DashboardKpi({ label, value, accent, onClick, hint }) {
+  const clickable = typeof onClick === 'function' && value > 0
+  return (
+    <div
+      className={`kpi-card${accent ? ' kpi-card--accent' : ''}${clickable ? ' kpi-card--clickable' : ''}`}
+      role={clickable ? 'button' : undefined}
+      tabIndex={clickable ? 0 : undefined}
+      title={clickable ? hint || `Voir dans l’historique : ${label}` : undefined}
+      onClick={clickable ? onClick : undefined}
+      onKeyDown={
+        clickable
+          ? (e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault()
+                onClick()
+              }
+            }
+          : undefined
+      }
+    >
+      <span className="kpi-label">{label}</span>
+      <span className="kpi-value">{value}</span>
     </div>
   )
 }
@@ -335,15 +699,22 @@ export default function App() {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState(null)
   const [lastResult, setLastResult] = useState(null)
-  const [fbLoading, setFbLoading] = useState(false)
-  const [fbSummary, setFbSummary] = useState(null)
+  const [fbWatchUrl, setFbWatchUrl] = useState(DEFAULT_FACEBOOK_WATCH_SOURCE)
+  const [fbWatchLoading, setFbWatchLoading] = useState(false)
+  const [fbWatchData, setFbWatchData] = useState(null)
+  const [fbWatchAlerts, setFbWatchAlerts] = useState([])
+  const [fbWatchAlertsExpanded, setFbWatchAlertsExpanded] = useState(true)
   const [fbScrapeUrl, setFbScrapeUrl] = useState('')
   const [fbScrapeLoading, setFbScrapeLoading] = useState(false)
   const [fbScrapeData, setFbScrapeData] = useState(null)
+  const [fbScrapeMode, setFbScrapeMode] = useState('comments')
   const [fbScrapeRowBusy, setFbScrapeRowBusy] = useState(null)
   const [fbScrapeRowResults, setFbScrapeRowResults] = useState({})
+  const [fbWatchProcessLoading, setFbWatchProcessLoading] = useState(null)
   const [fbDispatchEmail, setFbDispatchEmail] = useState({})
+  const [fbDispatchPromoEmail, setFbDispatchPromoEmail] = useState({})
   const [fbDispatchPhone, setFbDispatchPhone] = useState({})
+  const [fbDispatchPanelAction, setFbDispatchPanelAction] = useState({})
   const [fbDispatchBusy, setFbDispatchBusy] = useState(null)
   const [csvLoading, setCsvLoading] = useState(false)
   const [csvSummary, setCsvSummary] = useState(null)
@@ -357,6 +728,12 @@ export default function App() {
   const [botPhoneInput, setBotPhoneInput] = useState('')
   const [selectedBotAction, setSelectedBotAction] = useState(null)
   const botResultRef = useRef(null)
+  const [menuOpen, setMenuOpen] = useState(false)
+  const [historySelected, setHistorySelected] = useState(() => new Set())
+  const [historyFilter, setHistoryFilter] = useState(null)
+  const [historyPageOpen, setHistoryPageOpen] = useState(true)
+  const [historyExpanded, setHistoryExpanded] = useState(true)
+  const [historyDeleteBusy, setHistoryDeleteBusy] = useState(false)
   const [detailOpen, setDetailOpen] = useState(false)
   const [detail, setDetail] = useState(null)
   const [detailLoading, setDetailLoading] = useState(false)
@@ -376,10 +753,92 @@ export default function App() {
   }, [load])
 
   useEffect(() => {
+    fetchJSON(`/collect/facebook/watch-alerts?source_url=${encodeURIComponent(DEFAULT_FACEBOOK_WATCH_SOURCE)}`)
+      .then((alerts) => setFbWatchAlerts(alerts))
+      .catch(() => {})
+  }, [])
+
+  useEffect(() => {
     if (botPreview && botResultRef.current) {
       botResultRef.current.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
     }
   }, [botPreview])
+
+  useEffect(() => {
+    const history = document.getElementById(SECTION_IDS.history)
+    const csv = document.getElementById(SECTION_IDS.csv)
+    if (history && csv && csv.nextElementSibling !== history) csv.after(history)
+  })
+
+  const filteredHistoryItems = useMemo(
+    () => items.filter((f) => feedbackMatchesFilter(f, historyFilter)),
+    [items, historyFilter],
+  )
+
+  function goToHistoryFilter(field, value, label) {
+    setHistoryFilter({ field, value, label })
+    setHistorySelected(new Set())
+    const el = document.getElementById(SECTION_IDS.history)
+    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }
+
+  function clearHistoryFilter() {
+    setHistoryFilter(null)
+    setHistorySelected(new Set())
+    const el = document.getElementById(SECTION_IDS.history)
+    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }
+
+  function statBlockFilterHandler(labelKind) {
+    const field = STAT_FIELD_BY_KIND[labelKind]
+    return (key, label) => goToHistoryFilter(field, key, label)
+  }
+
+  function applyUrgencyQuickFilter(level) {
+    if (!level) {
+      clearHistoryFilter()
+      return
+    }
+    const label = `Urgence ${dashboardLabel('urgency', level)}`
+    goToHistoryFilter('urgency', level, label)
+  }
+
+  function isUrgencyQuickActive(level) {
+    return historyFilter?.field === 'urgency' && historyFilter?.value === level
+  }
+
+  function toggleHistorySelect(id) {
+    setHistorySelected((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
+
+  async function deleteSelectedHistory() {
+    const ids = [...historySelected]
+    if (ids.length === 0) return
+    if (!window.confirm(`Supprimer ${ids.length} retour(s) sélectionné(s) ?`)) return
+    setHistoryDeleteBusy(true)
+    setError(null)
+    try {
+      await fetchJSON('/feedbacks/bulk-delete', {
+        method: 'POST',
+        body: JSON.stringify({ ids }),
+      })
+      if (detail?.id && ids.includes(detail.id)) {
+        setDetailOpen(false)
+        setDetail(null)
+      }
+      setHistorySelected(new Set())
+      await load()
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setHistoryDeleteBusy(false)
+    }
+  }
 
   async function openDetail(id) {
     setDetailOpen(true)
@@ -424,19 +883,129 @@ export default function App() {
     }
   }
 
+  function normalizedFacebookUrl(value) {
+    let url = (value || '').trim().replace(/[\u200b-\u200d\ufeff\u00a0]/g, '')
+    if (url && !/^https?:\/\//i.test(url) && /facebook\.com|fb\.com|fb\.watch/i.test(url)) {
+      url = `https://${url.replace(/^\/+/, '')}`
+    }
+    return url
+  }
+
+  async function runFacebookScrape(urlOverride = fbScrapeUrl, mode = 'comments') {
+    const postUrl = normalizedFacebookUrl(urlOverride)
+    setFbScrapeLoading(true)
+    setError(null)
+    setFbScrapeData(null)
+    setFbScrapeMode(mode)
+    setFbScrapeRowResults({})
+    setFbDispatchEmail({})
+    setFbDispatchPromoEmail({})
+    setFbDispatchPhone({})
+    setFbDispatchPanelAction({})
+    setFbDispatchBusy(null)
+    try {
+      const payload = postUrl ? { post_url: postUrl, post_only: mode === 'post' } : {}
+      const data = await fetchJSON('/collect/facebook/selenium-scrape', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      })
+      setFbScrapeData(data)
+      return data
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setFbScrapeLoading(false)
+    }
+  }
+
+  async function scanFacebookWatchSource() {
+    const sourceUrl = normalizedFacebookUrl(fbWatchUrl)
+    if (!sourceUrl) {
+      setError('Saisissez l’URL de la Page ou du groupe Facebook.')
+      return
+    }
+    setFbWatchLoading(true)
+    setError(null)
+    setFbWatchData(null)
+    try {
+      const started = await fetchJSON('/collect/facebook/watch-posts/start', {
+        method: 'POST',
+        body: JSON.stringify({ source_url: sourceUrl, keywords: ['Orange Tunisie', 'OrangeTN', 'Orange'] }),
+      })
+      const jobId = started.job_id
+      for (;;) {
+        await new Promise((resolve) => setTimeout(resolve, 2000))
+        const job = await fetchJSON(`/collect/facebook/watch-posts/jobs/${jobId}`)
+        if (job.status === 'running') continue
+        if (job.status === 'error') {
+          throw new Error(job.message || 'Échec de la vérification Facebook.')
+        }
+        const data = job.result
+        setFbWatchData(data)
+        setFbWatchAlerts(data?.active_alerts ?? [])
+        break
+      }
+    } catch (err) {
+      setError(err.message)
+      try {
+        const alerts = await fetchJSON(
+          `/collect/facebook/watch-alerts?source_url=${encodeURIComponent(sourceUrl)}`,
+        )
+        setFbWatchAlerts(alerts)
+      } catch {
+        /* ignore reload failure */
+      }
+    } finally {
+      setFbWatchLoading(false)
+    }
+  }
+
+  async function scrapeWatchedPost(postUrl) {
+    if (fbScrapeLoading || fbWatchProcessLoading) return
+    setFbScrapeUrl(postUrl)
+    setFbWatchAlertsExpanded(false)
+    // Attendre le rendu du repli : sinon la position calculée avant que les
+    // alertes disparaissent fait défiler trop bas, jusque dans l'historique.
+    requestAnimationFrame(() => {
+      const scrapeSection = document.getElementById(SECTION_IDS.scrape)
+      if (scrapeSection) scrapeSection.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    })
+    setFbWatchProcessLoading(postUrl)
+    try {
+      const data = await runFacebookScrape(postUrl, 'post')
+      if (!data || buildPostPreviewParts(data).comment === '—') {
+        throw new Error("Le texte de la publication n’a pas pu être extrait.")
+      }
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setFbWatchProcessLoading(null)
+    }
+  }
+
+  async function deleteWatchedAlert(alert) {
+    if (!window.confirm('Supprimer cette alerte Facebook ?')) return
+    try {
+      await fetchJSON(`/collect/facebook/watch-alerts/${alert.id}`, { method: 'DELETE' })
+      setFbWatchAlerts((alerts) => alerts.filter((item) => item.id !== alert.id))
+    } catch (err) {
+      setError(err.message)
+    }
+  }
+
   async function runIaOnPostPreview() {
     if (!fbScrapeData) return
-    const { rawText } = buildPostPreviewParts(fbScrapeData)
-    if (!rawText.trim()) return
+    const { comment } = buildPostPreviewParts(fbScrapeData)
+    if (!comment || comment === '—') return
     setFbScrapeRowBusy(FB_POST_PREVIEW_ROW_KEY)
     setError(null)
     try {
-      const ext = `fb_sel_post:${await sha256HexPrefix(`${rawText}|${fbScrapeUrl || ''}`, 40)}`
+      const ext = `fb_sel_post:${await sha256HexPrefix(`${comment}|${fbScrapeUrl || ''}`, 40)}`
       const created = await fetchJSON('/feedbacks', {
         method: 'POST',
         body: JSON.stringify({
-          source: 'facebook_scrape',
-          raw_text: rawText,
+          source: 'facebook_post',
+          raw_text: comment,
           external_ref: ext,
         }),
       })
@@ -485,6 +1054,10 @@ export default function App() {
         const v = fbDispatchPhone[rowIdx]
         if (v != null && String(v).trim() !== '') payload.customer_phone = String(v).trim()
       }
+      if (actionType === 'promo') {
+        const v = fbDispatchPromoEmail[rowIdx]
+        if (v != null && String(v).trim() !== '') payload.customer_email = String(v).trim()
+      }
       await fetchJSON(`/feedbacks/${r.id}/dispatch-action`, {
         method: 'POST',
         body: JSON.stringify(payload),
@@ -499,15 +1072,58 @@ export default function App() {
     }
   }
 
+  async function runDetailDispatch(actionType) {
+    if (!detail?.id) return
+    const id = detail.id
+    setFbDispatchBusy(`detail-${actionType}`)
+    try {
+      const payload = { action_type: actionType }
+      if (actionType === 'sms') payload.customer_phone = fbDispatchPhone[id] ?? ''
+      if (actionType === 'email') payload.customer_email = fbDispatchEmail[id] ?? ''
+      if (actionType === 'promo') payload.customer_email = fbDispatchPromoEmail[id] ?? ''
+      await fetchJSON(`/feedbacks/${id}/dispatch-action`, {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      })
+      setDetail(await fetchJSON(`/feedbacks/${id}`))
+      await load()
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setFbDispatchBusy(null)
+    }
+  }
+
   return (
     <div className="app">
+      <AppNav
+        open={menuOpen}
+        onClose={() => setMenuOpen(false)}
+        onNavigate={(sectionId) => {
+          setHistoryPageOpen(sectionId === SECTION_IDS.history)
+          if (sectionId === SECTION_IDS.history) {
+            requestAnimationFrame(() =>
+              document.getElementById(SECTION_IDS.history)?.scrollIntoView({ behavior: 'smooth', block: 'start' }),
+            )
+          }
+        }}
+      />
       <header className="header">
+        <button
+          type="button"
+          className="menu-toggle"
+          aria-expanded={menuOpen}
+          aria-controls="app-navigation"
+          onClick={() => setMenuOpen(true)}
+        >
+          <span className="menu-toggle-icon" aria-hidden />
+          Menu
+        </button>
+        <img src="/orange-logo.png" alt="Orange" className="header-logo" width={48} height={48} />
+        <div className="header-text">
         <h1>Retours clients</h1>
-        <p className="subtitle">
-          <strong>Tableau de bord</strong> en tête, puis <strong>scraping Facebook</strong>, l’<strong>assistant</strong>{' '}
-          (aperçu NLP), un <strong>nouveau retour</strong> manuel et l’<strong>historique</strong>. Import CSV et API
-          Meta restent disponibles sous l’historique.
-        </p>
+          <p className="header-subtitle">Automatisation des feedbacks — Orange Tunisie</p>
+        </div>
       </header>
 
       {error ? (
@@ -520,26 +1136,180 @@ export default function App() {
       ) : null}
 
       {stats ? (
-        <section className="panel stats-panel">
+        <section id={SECTION_IDS.dashboard} className="panel stats-panel app-section">
           <h2>Tableau de bord</h2>
-          <p className="stat-total">
-            Total retours : <strong>{stats.total}</strong>
-          </p>
+          <div className="kpi-grid">
+            <DashboardKpi
+              label="Total retours"
+              value={stats.total}
+              accent
+              onClick={() => clearHistoryFilter()}
+              hint="Afficher tous les retours dans l’historique"
+            />
+            <DashboardKpi
+              label="Urgence haute"
+              value={stats.high_urgency ?? 0}
+              onClick={() => goToHistoryFilter('urgency', 'haute', 'Urgence haute')}
+            />
+            <DashboardKpi
+              label="Sentiment négatif"
+              value={stats.negative_sentiment ?? 0}
+              onClick={() => goToHistoryFilter('sentiment', '__negative__', 'Sentiment négatif')}
+            />
+            <DashboardKpi
+              label="7 derniers jours"
+              value={stats.last_7_days ?? 0}
+              onClick={() => goToHistoryFilter('created_at', '__last_7_days__', '7 derniers jours')}
+            />
+          </div>
           <div className="stat-grid">
-            <StatBlock title="Par catégorie" mapObj={stats.by_category} />
-            <StatBlock title="Par urgence" mapObj={stats.by_urgency} />
-            <StatBlock title="Par sentiment" mapObj={stats.by_sentiment} />
+            <StatBlock
+              title="Par catégorie"
+              mapObj={stats.by_category}
+              labelKind="category"
+              grandTotal={stats.total}
+              onItemClick={statBlockFilterHandler('category')}
+            />
+            <StatBlock
+              title="Par urgence"
+              mapObj={stats.by_urgency}
+              labelKind="urgency"
+              grandTotal={stats.total}
+              onItemClick={statBlockFilterHandler('urgency')}
+            />
+            <StatBlock
+              title="Par sentiment"
+              mapObj={stats.by_sentiment}
+              labelKind="sentiment"
+              grandTotal={stats.total}
+              onItemClick={statBlockFilterHandler('sentiment')}
+            />
+            {Object.keys(stats.by_source || {}).length > 0 ? (
+              <StatBlock
+                title="Par source"
+                mapObj={stats.by_source}
+                labelKind="source"
+                grandTotal={stats.total}
+                onItemClick={statBlockFilterHandler('source')}
+              />
+            ) : null}
           </div>
         </section>
       ) : null}
 
-      <section className="panel fb-primary-flow">
-        <h2>Scraping Facebook (Selenium)</h2>
-        <p className="fb-help">
-          Colle l’URL du <strong>post</strong> (pas seulement la page), puis <strong>Scraper</strong>. Pour chaque ligne,
-          <strong>Catégoriser et traiter</strong> lance la même IA que le reste du projet puis le workflow (e-mail, SMS,
-          promo, alerte) sur <strong>ce</strong> commentaire. Chrome doit tourner sur la machine du backend.
+      <section id={SECTION_IDS.watch} className="panel fb-watch-panel app-section">
+        <h2>Veille Facebook</h2>
+        <p className="meta">
+          Vérifiez les publications récentes d’une Page ou d’un groupe, puis détectez les posts qui mentionnent Orange.
         </p>
+        <label className="field">
+          <span>URL de la Page ou du groupe Facebook</span>
+          <input
+            type="url"
+            value={fbWatchUrl}
+            onChange={(e) => setFbWatchUrl(e.target.value)}
+            placeholder="https://www.facebook.com/…"
+            autoComplete="off"
+          />
+        </label>
+        <button
+          type="button"
+          className={`btn primary${fbWatchLoading ? ' is-loading' : ''}`}
+          disabled={fbWatchLoading}
+          onClick={scanFacebookWatchSource}
+        >
+          {fbWatchLoading ? (
+            <span className="btn-loading-content">
+              <span className="btn-loading-lottie" aria-hidden>
+                <Lottie animationData={scrapeLoadingAnimation} loop autoplay />
+              </span>
+              Vérification en cours…
+            </span>
+          ) : (
+            'Vérifier les nouveaux posts'
+          )}
+        </button>
+        {fbWatchLoading ? (
+          <p className="meta">Scan Facebook en arrière-plan (environ 1 à 2 minutes). L’interface reste utilisable.</p>
+        ) : null}
+
+        {fbWatchData ? (
+          <div className="fb-watch-results" role="status">
+            <p className="meta">
+              <strong>{fbWatchData.checked_posts ?? 0}</strong> post(s) vérifié(s) ·{' '}
+              <strong>{fbWatchData.matches?.length ?? 0}</strong> mentionnant Orange détecté(s).
+            </p>
+            {fbWatchData.new_alerts ? (
+              <p className="meta fb-watch-new-alerts">{fbWatchData.new_alerts} nouvelle(s) alerte(s) enregistrée(s).</p>
+            ) : (
+              <p className="meta">Aucun nouveau post : les alertes existantes ont été mises à jour si besoin.</p>
+            )}
+          </div>
+        ) : null}
+        {fbWatchAlerts.length ? (
+          <div className="fb-watch-alert-history">
+            <button
+              type="button"
+              className="fb-watch-history-toggle"
+              onClick={() => setFbWatchAlertsExpanded((expanded) => !expanded)}
+              aria-expanded={fbWatchAlertsExpanded}
+            >
+              <span>Alertes conservées 30 jours</span>
+              <span className={`fb-watch-history-arrow${fbWatchAlertsExpanded ? ' is-expanded' : ''}`} aria-hidden="true">⌄</span>
+            </button>
+            {fbWatchAlertsExpanded ? <ul className="fb-watch-list">
+              {fbWatchAlerts.map((alert) => {
+                const isNew =
+                  fbWatchData?.matches?.some((post) => post.post_url === alert.post_url) &&
+                  Math.abs(new Date(alert.first_seen_at).getTime() - new Date(alert.last_seen_at).getTime()) < 5000
+                return (
+                <li key={alert.id} className="fb-watch-item">
+                  <div className="fb-watch-content" dir="auto">
+                    <div className="fb-watch-card-head">
+                      <span className={`fb-watch-status${isNew ? '' : ' fb-watch-status--saved'}`}>
+                        {isNew ? 'Nouvelle détection' : 'Alerte enregistrée'}
+                      </span>
+                      <span className="fb-watch-keyword-badge">{alert.matched_keywords?.join(' · ')}</span>
+                    </div>
+                    <p className="fb-watch-text">{cleanWatchDisplayText(alert.text)}</p>
+                    <span className="fb-watch-keywords">
+                      Détecté le {new Date(alert.first_seen_at).toLocaleString('fr-FR')}
+                    </span>
+                  </div>
+                  <aside className="fb-watch-actions">
+                    <a href={alert.post_url} target="_blank" rel="noreferrer" className="btn fb-watch-open-results">
+                      Ouvrir le post ↗
+                    </a>
+                    <button
+                      type="button"
+                      className="btn secondary"
+                      disabled={fbScrapeLoading || Boolean(fbWatchProcessLoading)}
+                      onClick={() => scrapeWatchedPost(alert.post_url)}
+                    >
+                      {fbWatchProcessLoading === alert.post_url
+                        ? 'Scraping du post...'
+                        : '✓ Scraper le post'}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn fb-watch-delete"
+                      title="Supprimer cette alerte"
+                      aria-label="Supprimer cette alerte"
+                      onClick={() => deleteWatchedAlert(alert)}
+                    >
+                      🗑
+                    </button>
+                  </aside>
+                </li>
+                )
+              })}
+            </ul> : null}
+          </div>
+        ) : null}
+      </section>
+
+      <section id={SECTION_IDS.scrape} className="panel fb-primary-flow app-section">
+        <h2>Scraping Facebook (Selenium)</h2>
         <label className="field">
           <span>URL du post Facebook</span>
           <input
@@ -552,185 +1322,242 @@ export default function App() {
         </label>
         <button
           type="button"
-          className="btn primary"
+          className={`btn primary${fbScrapeLoading ? ' is-loading' : ''}`}
           disabled={fbScrapeLoading}
-          onClick={async () => {
-            setFbScrapeLoading(true)
-            setError(null)
-            setFbScrapeData(null)
-            setFbScrapeRowResults({})
-            setFbDispatchEmail({})
-            setFbDispatchPhone({})
-            setFbDispatchBusy(null)
-            try {
-              const payload = {}
-              if (fbScrapeUrl.trim()) payload.post_url = fbScrapeUrl.trim()
-              const data = await fetchJSON('/collect/facebook/selenium-scrape', {
-                method: 'POST',
-                body: JSON.stringify(payload),
-              })
-              setFbScrapeData(data)
-            } catch (err) {
-              setError(err.message)
-            } finally {
-              setFbScrapeLoading(false)
-            }
-          }}
+          onClick={() => runFacebookScrape()}
         >
-          {fbScrapeLoading ? 'Scraping…' : 'Scraper les commentaires'}
+          {fbScrapeLoading ? (
+            <span className="btn-loading-content">
+              <span className="btn-loading-lottie" aria-hidden>
+                <Lottie animationData={scrapeLoadingAnimation} loop autoplay />
+              </span>
+              Scraping...
+            </span>
+          ) : (
+            'Scraper les commentaires'
+          )}
         </button>
 
-        {fbScrapeData ? (
+        {fbScrapeData && fbScrapeMode === 'comments' ? (
           <p className="meta fb-scrape-count-meta">
-            <strong>{fbScrapeData.comments_total}</strong> commentaire(s) / bloc(s) détecté(s).
+            <strong>{fbScrapeData.comments_total}</strong> commentaire(s) avec profil Facebook exploitable.
+            {fbScrapeData.comments_excluded_no_profile ? (
+              <> · {fbScrapeData.comments_excluded_no_profile} commentaire(s) sans profil ont été exclu(s).</>
+            ) : null}
           </p>
         ) : null}
 
-        {fbScrapeData ? (
-          <>
-            <h3 className="fb-preview-heading">Aperçu de la publication</h3>
-            <p className="meta fb-preview-hint">
-              Ce bloc est l’extrait du <strong>post</strong>. Les commentaires suivent en dessous — chaque ligne a son
-              propre bouton <strong>Catégoriser et traiter</strong>.
-            </p>
-            <div className="fb-scrape-row fb-post-preview-row">
+        {fbScrapeData && fbScrapeMode === 'post' ? (() => {
+          const post = buildPostPreviewParts(fbScrapeData)
+          const result = fbScrapeRowResults[FB_POST_PREVIEW_ROW_KEY]
+          const workflowLogs = result ? compactWorkflowLogs(result.workflow_logs) : []
+          const dispatchTypes = fbDispatchableActionTypes(workflowLogs)
+          const selectedAction = dispatchTypes.includes(fbDispatchPanelAction[FB_POST_PREVIEW_ROW_KEY])
+            ? fbDispatchPanelAction[FB_POST_PREVIEW_ROW_KEY]
+            : dispatchTypes[0] ?? null
+          return (
+            <div className="fb-scrape-result" role="status">
+              <h3 className="fb-preview-heading">Publication détectée</h3>
               <div className="fb-preview-dual fb-scrape-comment-dual">
-                {(() => {
-                  const { user, comment } = buildPostPreviewParts(fbScrapeData)
-                  return (
-                    <>
-                      <div className="fb-block fb-block-user" dir="auto">
-                        <span className="fb-block-label">Utilisateur</span>
-                        <p className="fb-block-text">{user}</p>
-                      </div>
-                      <div className="fb-block fb-block-comment" dir="auto">
-                        <span className="fb-block-label">Publication (extrait)</span>
-                        <p className="fb-block-text">{comment}</p>
-                      </div>
-                    </>
-                  )
-                })()}
-              </div>
-              <div className="fb-scrape-actions-row">
-                <button
-                  type="button"
-                  className="btn primary fb-scrape-action"
-                  disabled={fbScrapeRowBusy === FB_POST_PREVIEW_ROW_KEY}
-                  onClick={() => runIaOnPostPreview()}
-                >
-                  {fbScrapeRowBusy === FB_POST_PREVIEW_ROW_KEY ? 'IA + workflow…' : 'Catégoriser et traiter'}
-                </button>
-              </div>
-              {fbScrapeRowResults[FB_POST_PREVIEW_ROW_KEY] ? (
-                <div className="fb-scrape-result" role="status">
-                  <p className="meta">
-                    <strong>Catégorie :</strong> {fbScrapeRowResults[FB_POST_PREVIEW_ROW_KEY].category} ·{' '}
-                    <strong>Urgence :</strong> {fbScrapeRowResults[FB_POST_PREVIEW_ROW_KEY].urgency} ·{' '}
-                    <strong>Sentiment :</strong> {fbScrapeRowResults[FB_POST_PREVIEW_ROW_KEY].sentiment}
-                  </p>
-                  {fbScrapeRowResults[FB_POST_PREVIEW_ROW_KEY].workflow_logs?.length ? (
-                    <>
-                      <h4 className="fb-scrape-wf-title">Actions workflow</h4>
-                      <ul className="actions">
-                        {fbScrapeRowResults[FB_POST_PREVIEW_ROW_KEY].workflow_logs.map((log) => (
-                          <li key={log.id}>
-                            <span className="badge">{log.action_type}</span>
-                            {log.detail}
-                          </li>
-                        ))}
-                      </ul>
-                      {fbDispatchableActionTypes(
-                        fbScrapeRowResults[FB_POST_PREVIEW_ROW_KEY].workflow_logs,
-                      ).length ? (
-                        <div className="fb-scrape-dispatch">
-                          <p className="fb-scrape-dispatch-hint">
-                            Pour un envoi réel ou une relance, utilisez les champs ci-dessous.
-                          </p>
-                          {fbDispatchableActionTypes(
-                            fbScrapeRowResults[FB_POST_PREVIEW_ROW_KEY].workflow_logs,
-                          ).includes('email') ? (
-                            <div className="fb-scrape-dispatch-block">
-                              <label className="field fb-scrape-dispatch-field">
-                                <span>Email destinataire (optionnel si SMTP_TO est défini dans .env)</span>
-                                <input
-                                  type="email"
-                                  autoComplete="off"
-                                  value={fbDispatchEmail[FB_POST_PREVIEW_ROW_KEY] ?? ''}
-                                  onChange={(e) =>
-                                    setFbDispatchEmail((prev) => ({
-                                      ...prev,
-                                      [FB_POST_PREVIEW_ROW_KEY]: e.target.value,
-                                    }))
-                                  }
-                                  placeholder="client@exemple.com"
-                                />
-                              </label>
-                              <button
-                                type="button"
-                                className="btn secondary fb-scrape-dispatch-btn"
-                                disabled={fbDispatchBusy === `${FB_POST_PREVIEW_ROW_KEY}-email`}
-                                onClick={() => runFbDispatch(FB_POST_PREVIEW_ROW_KEY, 'email')}
-                              >
-                                {fbDispatchBusy === `${FB_POST_PREVIEW_ROW_KEY}-email`
-                                  ? 'Envoi e-mail…'
-                                  : 'Envoyer / relancer l’e-mail'}
-                              </button>
-                            </div>
-                          ) : null}
-                          {fbDispatchableActionTypes(
-                            fbScrapeRowResults[FB_POST_PREVIEW_ROW_KEY].workflow_logs,
-                          ).includes('sms') ? (
-                            <div className="fb-scrape-dispatch-block">
-                              <label className="field fb-scrape-dispatch-field">
-                                <span>Numéro mobile (optionnel si SMS_DEFAULT_TO est dans .env)</span>
-                                <input
-                                  type="tel"
-                                  autoComplete="off"
-                                  value={fbDispatchPhone[FB_POST_PREVIEW_ROW_KEY] ?? ''}
-                                  onChange={(e) =>
-                                    setFbDispatchPhone((prev) => ({
-                                      ...prev,
-                                      [FB_POST_PREVIEW_ROW_KEY]: e.target.value,
-                                    }))
-                                  }
-                                  placeholder="+216…"
-                                />
-                              </label>
-                              <button
-                                type="button"
-                                className="btn secondary fb-scrape-dispatch-btn"
-                                disabled={fbDispatchBusy === `${FB_POST_PREVIEW_ROW_KEY}-sms`}
-                                onClick={() => runFbDispatch(FB_POST_PREVIEW_ROW_KEY, 'sms')}
-                              >
-                                {fbDispatchBusy === `${FB_POST_PREVIEW_ROW_KEY}-sms`
-                                  ? 'Envoi SMS…'
-                                  : 'Envoyer / relancer le SMS'}
-                              </button>
-                            </div>
-                          ) : null}
-                        </div>
+                <div className="fb-block fb-block-user" dir="auto">
+                  <span className="fb-block-label">Utilisateur</span>
+                  <p className="fb-block-text">{post.user}</p>
+                  {fbScrapeData.post_preview_profile_url ? (
+                    <div className="fb-contact-links">
+                      <a
+                        className="fb-open-facebook"
+                        href={fbScrapeData.post_preview_profile_url}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        Ouvrir le profil ↗
+                      </a>
+                      {messengerUrlFromFacebookProfile(fbScrapeData.post_preview_profile_url) ? (
+                        <a
+                          className="fb-open-facebook"
+                          href={messengerUrlFromFacebookProfile(fbScrapeData.post_preview_profile_url)}
+                          target="_blank"
+                          rel="noreferrer"
+                        >
+                          Ouvrir Messenger ↗
+                        </a>
                       ) : null}
-                    </>
-                  ) : null}
+                    </div>
+                  ) : (
+                    <span className="fb-profile-unavailable">Profil Facebook non accessible</span>
+                  )}
+                </div>
+                <div className="fb-block fb-block-comment" dir="auto">
+                  <span className="fb-block-label">Réclamation dans la publication</span>
+                  <p className="fb-block-text">{post.comment}</p>
+                </div>
+              </div>
+              {!result ? (
+                <div className="fb-post-categorize-action">
+                  <button
+                    type="button"
+                    className="btn primary fb-scrape-action"
+                    disabled={fbScrapeRowBusy === FB_POST_PREVIEW_ROW_KEY}
+                    onClick={runIaOnPostPreview}
+                  >
+                    {fbScrapeRowBusy === FB_POST_PREVIEW_ROW_KEY
+                      ? 'Catégorisation + workflow...'
+                      : 'Catégoriser et traiter la publication'}
+                  </button>
                 </div>
               ) : null}
+              {result ? (
+                <>
+                  <p className="meta">
+                    <strong>Catégorie :</strong> {result.category} · <strong>Urgence :</strong>{' '}
+                    {result.urgency} · <strong>Sentiment :</strong> {result.sentiment}
+                    {categorizationSourceSuffix(result)}
+                  </p>
+                  <h4 className="fb-scrape-wf-title">Actions workflow</h4>
+                  <ul className="actions">
+                    {workflowLogs.map((log) => (
+                      <li key={log.id}>
+                        <span className="badge">{log.action_type}</span>
+                        {log.detail}
+                      </li>
+                    ))}
+                  </ul>
+                  {dispatchTypes.length ? (
+                    <div className="fb-scrape-dispatch">
+                      <div className="fb-scrape-dispatch-tabs">
+                        {dispatchTypes.map((actionType) => (
+                          <button
+                            key={actionType}
+                            type="button"
+                            className={`fb-scrape-dispatch-tab${selectedAction === actionType ? ' is-active' : ''}`}
+                            onClick={() =>
+                              setFbDispatchPanelAction((prev) => ({
+                                ...prev,
+                                [FB_POST_PREVIEW_ROW_KEY]: actionType,
+                              }))
+                            }
+                          >
+                            {actionType === 'email' ? 'E-mail' : actionType === 'sms' ? 'SMS' : 'Code promo'}
+                          </button>
+                        ))}
+                      </div>
+                      {selectedAction === 'email' || selectedAction === 'promo' ? (
+                        <label className="field fb-scrape-dispatch-field">
+                          <span>Email destinataire</span>
+                          <input
+                            type="email"
+                            autoComplete="email"
+                            value={
+                              selectedAction === 'promo'
+                                ? fbDispatchPromoEmail[FB_POST_PREVIEW_ROW_KEY] ?? ''
+                                : fbDispatchEmail[FB_POST_PREVIEW_ROW_KEY] ?? ''
+                            }
+                            onChange={(e) => {
+                              const setter = selectedAction === 'promo'
+                                ? setFbDispatchPromoEmail
+                                : setFbDispatchEmail
+                              setter((prev) => ({
+                                ...prev,
+                                [FB_POST_PREVIEW_ROW_KEY]: e.target.value,
+                              }))
+                            }}
+                            placeholder="client@exemple.com"
+                          />
+                        </label>
+                      ) : null}
+                      {selectedAction === 'sms' ? (
+                        <label className="field fb-scrape-dispatch-field">
+                          <span>Numéro mobile</span>
+                          <input
+                            type="tel"
+                            autoComplete="tel"
+                            value={fbDispatchPhone[FB_POST_PREVIEW_ROW_KEY] ?? ''}
+                            onChange={(e) =>
+                              setFbDispatchPhone((prev) => ({
+                                ...prev,
+                                [FB_POST_PREVIEW_ROW_KEY]: e.target.value,
+                              }))
+                            }
+                            placeholder="+21691234567"
+                          />
+                        </label>
+                      ) : null}
+                      <button
+                        type="button"
+                        className="btn secondary fb-scrape-dispatch-btn"
+                        disabled={!selectedAction || fbDispatchBusy === `${FB_POST_PREVIEW_ROW_KEY}-${selectedAction}`}
+                        onClick={() => runFbDispatch(FB_POST_PREVIEW_ROW_KEY, selectedAction)}
+                      >
+                        {fbDispatchBusy === `${FB_POST_PREVIEW_ROW_KEY}-${selectedAction}`
+                          ? 'Envoi en cours…'
+                          : selectedAction === 'sms'
+                            ? 'Envoyer le SMS'
+                            : selectedAction === 'promo'
+                              ? 'Envoyer le code promo'
+                              : 'Envoyer l’e-mail'}
+                      </button>
+                    </div>
+                  ) : null}
+                </>
+              ) : null}
             </div>
+          )
+        })() : null}
+
+        {fbScrapeData && fbScrapeMode === 'comments' ? (
+          <>
+            <h3 className="fb-preview-heading">Commentaires du post</h3>
             {fbScrapeData.comments?.length ? (
               <ul className="fb-scrape-list">
                 {fbScrapeData.comments.map((item, idx) => {
                   const row = scrapedCommentDisplay(item)
+                  if (row.hideRow) return null
                   const rowRes = fbScrapeRowResults[idx]
-                  const scrapeDispatchTypes = rowRes ? fbDispatchableActionTypes(rowRes.workflow_logs) : []
+                  const displayWorkflowLogs = rowRes ? compactWorkflowLogs(rowRes.workflow_logs) : []
+                  const scrapeDispatchTypes = fbDispatchableActionTypes(displayWorkflowLogs)
+                  const selectedDispatchAction = scrapeDispatchTypes.includes(fbDispatchPanelAction[idx])
+                    ? fbDispatchPanelAction[idx]
+                    : scrapeDispatchTypes[0] ?? null
                   return (
                   <li
                     key={item.external_ref ? `${item.external_ref}-${idx}` : `fb-scrape-${idx}`}
                     className="fb-scrape-row"
                   >
                     <div className="fb-preview-dual fb-scrape-comment-dual">
-                      <div className="fb-block fb-block-user" dir="auto">
-                        <span className="fb-block-label">Utilisateur</span>
-                        <p className="fb-block-text">{row.user}</p>
-                      </div>
+                      {row.showUser ? (
+                        <div className="fb-block fb-block-user" dir="auto">
+                          <span className="fb-block-label">Utilisateur</span>
+                          <p className="fb-block-text">{row.user}</p>
+                          {item.profile_url ? (
+                            <div className="fb-contact-links">
+                              <a
+                                className="fb-open-facebook"
+                                href={item.profile_url}
+                                target="_blank"
+                                rel="noreferrer"
+                                title="Ouvre le profil Facebook détecté."
+                              >
+                                Ouvrir le profil ↗
+                              </a>
+                              {messengerUrlFromFacebookProfile(item.profile_url) ? (
+                                <a
+                                  className="fb-open-facebook"
+                                  href={messengerUrlFromFacebookProfile(item.profile_url)}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  title="Ouvre une conversation Messenger avec ce profil si Facebook l’autorise."
+                                >
+                                  Ouvrir Messenger ↗
+                                </a>
+                              ) : null}
+                            </div>
+                          ) : (
+                            <span className="fb-profile-unavailable">
+                              Profil Facebook non accessible
+                            </span>
+                          )}
+                        </div>
+                      ) : null}
                       <div className="fb-block fb-block-comment" dir="auto">
                         <span className="fb-block-label">Commentaire</span>
                         <p className="fb-block-text">{row.body}</p>
@@ -743,7 +1570,16 @@ export default function App() {
                         disabled={fbScrapeRowBusy === idx}
                         onClick={() => runIaOnScrapedComment(item, idx)}
                       >
-                        {fbScrapeRowBusy === idx ? 'IA + workflow…' : 'Catégoriser et traiter'}
+                        {fbScrapeRowBusy === idx ? (
+                          <span className="btn-loading-content">
+                            <span className="btn-loading-lottie" aria-hidden>
+                              <Lottie animationData={scrapeLoadingAnimation} loop autoplay />
+                            </span>
+                            IA + workflow...
+                          </span>
+                        ) : (
+                          'Catégoriser et traiter'
+                        )}
                       </button>
                     </div>
                     {rowRes ? (
@@ -752,12 +1588,13 @@ export default function App() {
                           <strong>Catégorie :</strong> {rowRes.category} · <strong>Urgence :</strong>{' '}
                           {rowRes.urgency} · <strong>Sentiment :</strong>{' '}
                           {rowRes.sentiment}
+                          {categorizationSourceSuffix(rowRes)}
                         </p>
-                        {rowRes.workflow_logs?.length ? (
+                        {displayWorkflowLogs.length ? (
                           <>
                             <h4 className="fb-scrape-wf-title">Actions workflow</h4>
                             <ul className="actions">
-                              {rowRes.workflow_logs.map((log) => (
+                              {displayWorkflowLogs.map((log) => (
                                 <li key={log.id}>
                                   <span className="badge">{log.action_type}</span>
                                   {log.detail}
@@ -766,14 +1603,30 @@ export default function App() {
                             </ul>
                             {scrapeDispatchTypes.length ? (
                               <div className="fb-scrape-dispatch">
-                                <p className="fb-scrape-dispatch-hint">
-                                  Le libellé « email » ci-dessus est informatif. Pour un envoi réel ou une relance,
-                                  utilisez les champs et boutons ci-dessous (comme dans l’assistant bot).
-                                </p>
-                                {scrapeDispatchTypes.includes('email') ? (
+                                <div className="fb-scrape-dispatch-tabs">
+                                  {scrapeDispatchTypes.map((t) => (
+                                    <button
+                                      key={t}
+                                      type="button"
+                                      className={`fb-scrape-dispatch-tab${selectedDispatchAction === t ? ' is-active' : ''}`}
+                                      onClick={() =>
+                                        setFbDispatchPanelAction((prev) => ({ ...prev, [idx]: t }))
+                                      }
+                                    >
+                                      {t === 'email'
+                                        ? 'Email'
+                                        : t === 'promo'
+                                          ? 'Promo'
+                                          : t === 'sms'
+                                            ? 'SMS'
+                                            : t}
+                                    </button>
+                                  ))}
+                                </div>
+                                {selectedDispatchAction === 'email' ? (
                                   <div className="fb-scrape-dispatch-block">
                                     <label className="field fb-scrape-dispatch-field">
-                                      <span>Email destinataire (optionnel si SMTP_TO est défini dans .env)</span>
+                                      <span>Email destinataire</span>
                                       <input
                                         type="email"
                                         autoComplete="off"
@@ -796,10 +1649,10 @@ export default function App() {
                                     </button>
                                   </div>
                                 ) : null}
-                                {scrapeDispatchTypes.includes('sms') ? (
+                                {selectedDispatchAction === 'sms' ? (
                                   <div className="fb-scrape-dispatch-block">
                                     <label className="field fb-scrape-dispatch-field">
-                                      <span>Numéro mobile (optionnel si SMS_DEFAULT_TO est dans .env)</span>
+                                      <span>Numéro mobile</span>
                                       <input
                                         type="tel"
                                         autoComplete="off"
@@ -807,7 +1660,7 @@ export default function App() {
                                         onChange={(e) =>
                                           setFbDispatchPhone((prev) => ({ ...prev, [idx]: e.target.value }))
                                         }
-                                        placeholder="+216…"
+                                        placeholder="+21691234567 (obligatoire)"
                                       />
                                     </label>
                                     <button
@@ -817,6 +1670,32 @@ export default function App() {
                                       onClick={() => runFbDispatch(idx, 'sms')}
                                     >
                                       {fbDispatchBusy === `${idx}-sms` ? 'Envoi SMS…' : 'Envoyer / relancer le SMS'}
+                                    </button>
+                                  </div>
+                                ) : null}
+                                {selectedDispatchAction === 'promo' ? (
+                                  <div className="fb-scrape-dispatch-block">
+                                    <label className="field fb-scrape-dispatch-field">
+                                      <span>Email destinataire (code promo)</span>
+                                      <input
+                                        type="email"
+                                        autoComplete="off"
+                                        value={fbDispatchPromoEmail[idx] ?? ''}
+                                        onChange={(e) =>
+                                          setFbDispatchPromoEmail((prev) => ({ ...prev, [idx]: e.target.value }))
+                                        }
+                                        placeholder="client@exemple.com"
+                                      />
+                                    </label>
+                                    <button
+                                      type="button"
+                                      className="btn secondary fb-scrape-dispatch-btn"
+                                      disabled={fbDispatchBusy === `${idx}-promo`}
+                                      onClick={() => runFbDispatch(idx, 'promo')}
+                                    >
+                                      {fbDispatchBusy === `${idx}-promo`
+                                        ? 'Envoi code promo…'
+                                        : 'Envoyer le code promo'}
                                     </button>
                                   </div>
                                 ) : null}
@@ -831,13 +1710,17 @@ export default function App() {
                 })}
               </ul>
             ) : (
-              <p className="meta">Aucun bloc texte détecté après scroll — essaie une autre URL ou plus de contenu visible.</p>
+              <p className="meta">
+                {fbScrapeData.comments_excluded_no_profile
+                  ? `${fbScrapeData.comments_excluded_no_profile} commentaire(s) ont été détectés, mais aucun profil Facebook exploitable n’a été trouvé.`
+                  : 'Aucun commentaire détecté. Vérifiez l’URL, une session Chrome connectée à Facebook (FACEBOOK_SELENIUM_CHROME_USER_DATA_DIR), ou essayez une URL …/posts/… plutôt qu’un Reel.'}
+              </p>
             )}
           </>
         ) : null}
       </section>
 
-      <section className="panel">
+      <section id={SECTION_IDS.bot} className="panel app-section">
         <h2>Assistant (aperçu NLP / bot)</h2>
         <p className="fb-help">
           Analyse le texte <strong>sans l’enregistrer</strong> — même moteur que pour les retours (OpenAI si clé,
@@ -880,7 +1763,16 @@ export default function App() {
             }
           }}
         >
-          {botLoading ? 'Analyse…' : 'Analyser'}
+          {botLoading ? (
+            <span className="btn-loading-content">
+              <span className="btn-loading-lottie" aria-hidden>
+                <Lottie animationData={scrapeLoadingAnimation} loop autoplay />
+              </span>
+              Analyse...
+            </span>
+          ) : (
+            'Analyser'
+          )}
         </button>
         {botLoading ? <p className="meta bot-loading">Analyse en cours…</p> : null}
         {botPreview ? (
@@ -1001,7 +1893,7 @@ export default function App() {
         ) : null}
       </section>
 
-      <section className="panel">
+      {false ? <section id={SECTION_IDS.newFeedback} className="panel app-section">
         <h2>Nouveau retour</h2>
         <form className="form" onSubmit={handleSubmit}>
           <label className="field">
@@ -1052,9 +1944,10 @@ export default function App() {
             <p className="meta">
               <strong>Catégorie :</strong> {lastResult.category} · <strong>Urgence :</strong> {lastResult.urgency} ·{' '}
               <strong>Sentiment :</strong> {lastResult.sentiment}
+              {categorizationSourceSuffix(lastResult)}
             </p>
             <ul className="actions">
-              {lastResult.workflow_logs?.map((log) => (
+              {compactWorkflowLogs(lastResult.workflow_logs).map((log) => (
                 <li key={log.id}>
                   <span className="badge">{log.action_type}</span>
                   {log.detail}
@@ -1063,23 +1956,102 @@ export default function App() {
             </ul>
           </div>
         ) : null}
-      </section>
+      </section> : null}
 
-      <section className="panel">
+      {historyPageOpen ? <section id={SECTION_IDS.history} className="panel app-section">
         <div className="panel-head">
-          <h2>Historique</h2>
+          <div className="history-title-toggle">
+            <h2>Historique</h2>
+            <button
+              type="button"
+              className={`fb-watch-history-toggle${historyExpanded ? ' is-expanded' : ''}`}
+              onClick={() => setHistoryExpanded((expanded) => !expanded)}
+              aria-label={historyExpanded ? 'Masquer l’historique' : 'Afficher l’historique'}
+              aria-expanded={historyExpanded}
+            >
+              <span className="fb-watch-history-arrow" aria-hidden="true">⌄</span>
+            </button>
+          </div>
+          <div className="panel-head-actions">
+            {historySelected.size > 0 ? (
+              <button
+                type="button"
+                className="btn primary"
+                disabled={historyDeleteBusy}
+                onClick={() => deleteSelectedHistory().catch((e) => setError(e.message))}
+              >
+                {historyDeleteBusy
+                  ? 'Suppression…'
+                  : `Supprimer (${historySelected.size})`}
+              </button>
+            ) : null}
           <button type="button" className="btn ghost" onClick={() => load().catch((e) => setError(e.message))}>
             Actualiser
           </button>
+          </div>
+        </div>
+        {historyExpanded ? <>
+        <div className="history-filter-bar">
+          <div className="history-filter-top">
+            <p className="history-filter-text">
+              Filtre actif : <strong>{historyFilter?.label ?? 'Tous les retours'}</strong>
+              <span className="history-filter-count">
+                ({filteredHistoryItems.length} sur {items.length})
+              </span>
+            </p>
+            <button
+              type="button"
+              className="btn ghost history-filter-clear"
+              onClick={clearHistoryFilter}
+              disabled={!historyFilter}
+            >
+              Effacer le filtre
+            </button>
+          </div>
+          <div className="history-filter-quick">
+            <span className="history-filter-quick-label">Urgence :</span>
+            <button
+              type="button"
+              className={`history-filter-chip${!historyFilter ? ' is-active' : ''}`}
+              onClick={() => applyUrgencyQuickFilter(null)}
+            >
+              Tous
+            </button>
+            <button
+              type="button"
+              className={`history-filter-chip${isUrgencyQuickActive('haute') ? ' is-active' : ''}`}
+              onClick={() => applyUrgencyQuickFilter('haute')}
+            >
+              Haute
+            </button>
+            <button
+              type="button"
+              className={`history-filter-chip${isUrgencyQuickActive('moyenne') ? ' is-active' : ''}`}
+              onClick={() => applyUrgencyQuickFilter('moyenne')}
+            >
+              Moyenne
+            </button>
+            <button
+              type="button"
+              className={`history-filter-chip${isUrgencyQuickActive('basse') ? ' is-active' : ''}`}
+              onClick={() => applyUrgencyQuickFilter('basse')}
+            >
+              Basse
+            </button>
+          </div>
         </div>
         {items.length === 0 ? (
           <p className="empty">Aucun retour pour l’instant.</p>
+        ) : filteredHistoryItems.length === 0 ? (
+          <p className="empty">Aucun retour ne correspond à ce filtre.</p>
         ) : (
           <ul className="list">
-            {items.map((f) => (
-              <li
-                key={f.id}
-                className="card card-click"
+            {filteredHistoryItems.map((f) => {
+              const checked = historySelected.has(f.id)
+              return (
+                <li key={f.id} className="history-row">
+                  <div
+                    className={`card card-click history-card-main${checked ? ' is-history-selected' : ''}`}
                 role="button"
                 tabIndex={0}
                 onClick={() => openDetail(f.id)}
@@ -1101,13 +2073,28 @@ export default function App() {
                   <span>{f.sentiment}</span>
                 </div>
                 <p className="card-hint">Cliquer pour le détail et les actions</p>
+                  </div>
+                  <button
+                    type="button"
+                    className={`history-check${checked ? ' is-checked' : ''}`}
+                    aria-pressed={checked}
+                    aria-label={checked ? 'Désélectionner le retour' : 'Sélectionner le retour'}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      toggleHistorySelect(f.id)
+                    }}
+                  >
+                    {checked ? <span className="history-check-mark" aria-hidden>✓</span> : null}
+                  </button>
               </li>
-            ))}
+              )
+            })}
           </ul>
         )}
-      </section>
+        </> : null}
+      </section> : null}
 
-      <section className="panel">
+      <section id={SECTION_IDS.csv} className="panel app-section">
         <h2>Import CSV (réclamations classiques)</h2>
         <p className="fb-help">
           Fichier UTF-8 avec une colonne <code>texte</code>, <code>text</code>, <code>message</code>, etc. Optionnel
@@ -1149,46 +2136,6 @@ export default function App() {
                 ))}
               </ul>
             ) : null}
-          </div>
-        ) : null}
-      </section>
-
-      <section className="panel">
-        <h2>Facebook — API Meta (optionnel)</h2>
-        <p className="fb-help">
-          API Meta (pas de scraping). Configure <code>FACEBOOK_PAGE_ID</code> et{' '}
-          <code>FACEBOOK_ACCESS_TOKEN</code> dans <code>backend/.env</code>.
-        </p>
-        <button
-          type="button"
-          className="btn primary"
-          disabled={fbLoading}
-          onClick={async () => {
-            setFbLoading(true)
-            setError(null)
-            setFbSummary(null)
-            try {
-              const data = await fetchJSON('/collect/facebook/latest-post-comments', { method: 'POST' })
-              setFbSummary(data)
-              await load()
-            } catch (err) {
-              setError(err.message)
-            } finally {
-              setFbLoading(false)
-            }
-          }}
-        >
-          {fbLoading ? 'Import Meta…' : 'Importer les commentaires (dernier post)'}
-        </button>
-        {fbSummary ? (
-          <div className="fb-result">
-            <p className="meta">
-              <strong>Post :</strong> {fbSummary.post_id ?? '—'} — {fbSummary.post_preview ?? '(sans texte)'}
-            </p>
-            <p className="meta">
-              Commentaires lus : <strong>{fbSummary.comments_total}</strong> · Nouveaux :{' '}
-              <strong>{fbSummary.imported}</strong> · Déjà connus : <strong>{fbSummary.skipped}</strong>
-            </p>
           </div>
         ) : null}
       </section>
@@ -1243,10 +2190,11 @@ export default function App() {
                 <p className="meta">
                   <strong>Catégorie :</strong> {detail.category} · <strong>Urgence :</strong> {detail.urgency} ·{' '}
                   <strong>Sentiment :</strong> {detail.sentiment}
+                  {categorizationSourceSuffix(detail)}
                 </p>
                 <h4>Actions / workflow</h4>
                 <ul className="actions">
-                  {detail.workflow_logs?.map((log) => (
+                  {compactWorkflowLogs(detail.workflow_logs).map((log) => (
                     <li key={log.id}>
                       <span className="badge">{log.action_type}</span>
                       {log.detail}
@@ -1254,6 +2202,46 @@ export default function App() {
                     </li>
                   ))}
                 </ul>
+                {fbDispatchableActionTypes(compactWorkflowLogs(detail.workflow_logs)).map((actionType) => {
+                  const isSms = actionType === 'sms'
+                  const value = isSms
+                    ? fbDispatchPhone[detail.id] ?? ''
+                    : actionType === 'promo'
+                      ? fbDispatchPromoEmail[detail.id] ?? ''
+                      : fbDispatchEmail[detail.id] ?? ''
+                  const setValue = isSms
+                    ? setFbDispatchPhone
+                    : actionType === 'promo'
+                      ? setFbDispatchPromoEmail
+                      : setFbDispatchEmail
+                  return (
+                    <div key={actionType} className="fb-scrape-dispatch">
+                      <label className="field fb-scrape-dispatch-field">
+                        <span>{isSms ? 'Numéro mobile' : 'Email destinataire'}</span>
+                        <input
+                          type={isSms ? 'tel' : 'email'}
+                          value={value}
+                          onChange={(e) => setValue((prev) => ({ ...prev, [detail.id]: e.target.value }))}
+                          placeholder={isSms ? '+21691234567' : 'client@exemple.com'}
+                        />
+                      </label>
+                      <button
+                        type="button"
+                        className="btn secondary fb-scrape-dispatch-btn"
+                        disabled={fbDispatchBusy === `detail-${actionType}`}
+                        onClick={() => runDetailDispatch(actionType)}
+                      >
+                        {fbDispatchBusy === `detail-${actionType}`
+                          ? 'Envoi en cours…'
+                          : actionType === 'sms'
+                            ? 'Envoyer le SMS'
+                            : actionType === 'promo'
+                              ? 'Envoyer le code promo'
+                              : 'Envoyer l’e-mail'}
+                      </button>
+                    </div>
+                  )
+                })}
               </>
             ) : (
               <p>Impossible d’afficher le détail.</p>

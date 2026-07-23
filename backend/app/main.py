@@ -1,3 +1,6 @@
+import asyncio
+import contextlib
+import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -8,15 +11,51 @@ from sqlalchemy.orm import Session
 
 from app import models  # noqa: F401 — enregistre les modèles ORM
 from app.config import settings
-from app.database import Base, engine, get_db, migrate_sqlite_schema
+from app.database import Base, SessionLocal, engine, get_db, migrate_feedbacks_columns, migrate_sqlite_schema
 from app.routers import collect, feedbacks
+from app.schemas import FacebookWatchScanIn
+
+logger = logging.getLogger(__name__)
+
+
+def _run_scheduled_facebook_watch() -> None:
+    source_url = settings.facebook_watch_source_url.strip()
+    if not source_url:
+        return
+    keywords = [keyword.strip() for keyword in settings.facebook_watch_keywords.split(",") if keyword.strip()]
+    db = SessionLocal()
+    try:
+        collect.watch_facebook_posts(FacebookWatchScanIn(source_url=source_url, keywords=keywords), db)
+        logger.info("Veille Facebook automatique terminée pour %s", source_url)
+    except Exception:
+        logger.exception("Échec de la veille Facebook automatique")
+    finally:
+        db.close()
+
+
+async def _facebook_watch_scheduler() -> None:
+    interval_seconds = max(15, settings.facebook_watch_interval_minutes * 60)
+    while True:
+        await asyncio.sleep(interval_seconds)
+        await asyncio.to_thread(_run_scheduled_facebook_watch)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     Base.metadata.create_all(bind=engine)
     migrate_sqlite_schema(engine)
-    yield
+    migrate_feedbacks_columns(engine)
+    scheduler_task = None
+    if settings.facebook_watch_scheduler_enabled and settings.facebook_watch_source_url.strip():
+        scheduler_task = asyncio.create_task(_facebook_watch_scheduler())
+        logger.info("Veille Facebook automatique activée toutes les %s minutes.", settings.facebook_watch_interval_minutes)
+    try:
+        yield
+    finally:
+        if scheduler_task:
+            scheduler_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await scheduler_task
 
 
 app = FastAPI(
@@ -44,6 +83,7 @@ def _openai_status() -> dict:
         "openai_key_configured": bool(key),
         "use_openai_categorization": settings.use_openai_categorization,
         "use_ollama_categorization": settings.use_ollama_categorization,
+        "categorization_order": getattr(settings, "categorization_order", "openai_first"),
         "ollama_base_url": settings.ollama_base_url,
         "ollama_model": settings.ollama_model,
     }

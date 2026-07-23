@@ -17,17 +17,20 @@ class Settings(BaseSettings):
 
     database_url: str = "postgresql://feedback:feedback@localhost:5432/client_feedback"
 
-    # Meta Graph API : ID numérique de la page + jeton d’accès (Page Access Token)
-    facebook_page_id: str = ""
-    facebook_access_token: str = ""
-
     # Selenium — URL d’un **post** Facebook (pas seulement la page) ; Chrome requis sur la machine.
     facebook_selenium_post_url: str = ""
     facebook_selenium_headless: bool = True
-    facebook_selenium_max_scrolls: int = 15
-    facebook_selenium_scroll_pause_sec: float = 1.5
+    facebook_selenium_max_scrolls: int = 5
+    facebook_selenium_scroll_pause_sec: float = 0.55
+    facebook_selenium_initial_wait_sec: float = 0.6
+    facebook_selenium_idle_scrolls_to_stop: int = 1
     facebook_selenium_skip_first_article: bool = True
     facebook_selenium_chrome_user_data_dir: str = ""
+    facebook_selenium_chromedriver_path: str = ""
+    facebook_watch_source_url: str = ""
+    facebook_watch_scheduler_enabled: bool = False
+    facebook_watch_interval_minutes: int = 180
+    facebook_watch_keywords: str = "Orange Tunisie,OrangeTN,Orange"
 
     # OpenAI — catégorisation (optionnel, cloud). Mettre False pour désactiver.
     use_openai_categorization: bool = True
@@ -38,6 +41,10 @@ class Settings(BaseSettings):
     use_ollama_categorization: bool = False
     ollama_base_url: str = "http://127.0.0.1:11434"
     ollama_model: str = "mistral"
+
+    # Ordre des moteurs : openai_first = même résultat Chrome/Cursor si OPENAI_API_KEY est définie (OpenAI avant Ollama).
+    # ollama_first = ancien comportement (Ollama d’abord si activé).
+    categorization_order: str = "openai_first"
 
     # SMTP — e-mail d’excuse réel quand le workflow déclenche « email » (optionnel)
     smtp_host: str = ""

@@ -28,7 +28,8 @@ def categorize_openai(text: str) -> tuple[str, str, str] | None:
         "Tu analyses des messages clients (français, arabe, dialecte tunisien tounsia, et Arabizi). "
         "Réponds UNIQUEMENT avec un JSON, "
         "clés : category, urgency, sentiment (sans markdown).\n"
-        "- category : une parmi paiement, logistique, produit_technique, relation_client, autre.\n"
+        "- category : une parmi paiement, logistique, produit_technique, relation_client, autre. "
+        "Réseau mobile (4G/5G), Wi‑Fi, débit, connexion instable → produit_technique (pas paiement).\n"
         "- urgency : basse | moyenne | haute. Une réclamation, colère, retard grave, menace ou demande "
         "impérative → moyenne ou haute. Un simple renseignement sans tension → basse.\n"
         "- sentiment : positif | neutre | négatif. Mécontentement, colère, insulte, menace, arnaque "
@@ -52,7 +53,7 @@ def categorize_openai(text: str) -> tuple[str, str, str] | None:
             headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
             json={
                 "model": model,
-                "temperature": 0.2,
+                "temperature": 0,
                 "response_format": {"type": "json_object"},
                 "messages": [
                     {"role": "system", "content": system},

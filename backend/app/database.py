@@ -42,6 +42,17 @@ def migrate_sqlite_schema(engine) -> None:
         conn.execute(text("CREATE INDEX IF NOT EXISTS ix_feedbacks_customer_phone ON feedbacks (customer_phone)"))
 
 
+def migrate_feedbacks_columns(engine) -> None:
+    """Ajoute des colonnes manquantes (SQLite, PostgreSQL, etc.)."""
+    with engine.begin() as conn:
+        insp = inspect(conn)
+        if not insp.has_table("feedbacks"):
+            return
+        cols = {c["name"] for c in insp.get_columns("feedbacks")}
+        if "categorization_source" not in cols:
+            conn.execute(text("ALTER TABLE feedbacks ADD COLUMN categorization_source VARCHAR(32)"))
+
+
 def get_db():
     db = SessionLocal()
     try:

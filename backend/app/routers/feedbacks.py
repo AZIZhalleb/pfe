@@ -1,10 +1,14 @@
+from datetime import datetime, timedelta, timezone
+
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.models import Feedback, WorkflowLog
 from app.schemas import (
+    FeedbackBulkDeleteIn,
+    FeedbackBulkDeleteOut,
     FeedbackCreate,
     FeedbackDispatchIn,
     FeedbackRead,
@@ -20,20 +24,53 @@ from app.services.workflow_dispatch import run_dispatch_actions_on_feedback
 router = APIRouter()
 
 
+def _is_negative_sentiment(value: str | None) -> bool:
+    s = (value or "").strip().lower()
+    return s in ("négatif", "negatif", "negative")
+
+
 @router.get("/stats/summary", response_model=StatsSummary)
 def stats_summary(db: Session = Depends(get_db)):
     rows = db.scalars(select(Feedback)).all()
     by_category: dict[str, int] = {}
     by_urgency: dict[str, int] = {}
     by_sentiment: dict[str, int] = {}
+    by_source: dict[str, int] = {}
+    high_urgency = 0
+    negative_sentiment = 0
+    last_7_days = 0
+    week_ago = datetime.now(timezone.utc) - timedelta(days=7)
+
     for f in rows:
         c = f.category or "—"
         u = f.urgency or "—"
         s = f.sentiment or "—"
+        src = f.source or "—"
         by_category[c] = by_category.get(c, 0) + 1
         by_urgency[u] = by_urgency.get(u, 0) + 1
         by_sentiment[s] = by_sentiment.get(s, 0) + 1
-    return StatsSummary(total=len(rows), by_category=by_category, by_urgency=by_urgency, by_sentiment=by_sentiment)
+        by_source[src] = by_source.get(src, 0) + 1
+        if (f.urgency or "").strip().lower() == "haute":
+            high_urgency += 1
+        if _is_negative_sentiment(f.sentiment):
+            negative_sentiment += 1
+        created = f.created_at
+        if created is not None:
+            if created.tzinfo is None:
+                created = created.replace(tzinfo=timezone.utc)
+            if created >= week_ago:
+                last_7_days += 1
+
+    return StatsSummary(
+        total=len(rows),
+        high_urgency=high_urgency,
+        negative_sentiment=negative_sentiment,
+        last_7_days=last_7_days,
+        by_category=by_category,
+        by_urgency=by_urgency,
+        by_sentiment=by_sentiment,
+        by_source=by_source,
+    )
 
 
 @router.get("", response_model=list[FeedbackRead])
@@ -66,6 +103,34 @@ def create_feedback(payload: FeedbackCreate, db: Session = Depends(get_db)):
         customer_phone=payload.customer_phone,
     )
     return result
+
+
+@router.post("/bulk-delete", response_model=FeedbackBulkDeleteOut)
+def bulk_delete_feedbacks(body: FeedbackBulkDeleteIn, db: Session = Depends(get_db)):
+    """Supprime plusieurs retours et leurs journaux de workflow associés."""
+    unique_ids = list(dict.fromkeys(body.ids))
+    existing = set(
+        db.scalars(select(Feedback.id).where(Feedback.id.in_(unique_ids))).all()
+    )
+    not_found = [i for i in unique_ids if i not in existing]
+    if not existing:
+        return FeedbackBulkDeleteOut(deleted=0, not_found=not_found)
+
+    ids_list = list(existing)
+    db.execute(delete(WorkflowLog).where(WorkflowLog.feedback_id.in_(ids_list)))
+    db.execute(delete(Feedback).where(Feedback.id.in_(ids_list)))
+    db.commit()
+    return FeedbackBulkDeleteOut(deleted=len(ids_list), not_found=not_found)
+
+
+@router.delete("/{feedback_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_feedback(feedback_id: int, db: Session = Depends(get_db)):
+    fb = db.get(Feedback, feedback_id)
+    if not fb:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Feedback introuvable")
+    db.execute(delete(WorkflowLog).where(WorkflowLog.feedback_id == feedback_id))
+    db.delete(fb)
+    db.commit()
 
 
 @router.post("/{feedback_id}/dispatch-action", response_model=WorkflowDispatchOut)

@@ -18,6 +18,7 @@ class Feedback(Base):
     category: Mapped[str | None] = mapped_column(String(128), nullable=True)
     urgency: Mapped[str | None] = mapped_column(String(32), nullable=True)
     sentiment: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    categorization_source: Mapped[str | None] = mapped_column(String(32), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
@@ -29,3 +30,20 @@ class WorkflowLog(Base):
     action_type: Mapped[str] = mapped_column(String(64))  # promo, email, sms, alert_call
     detail: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class FacebookWatchAlert(Base):
+    """Publication ou résultat Facebook détecté par la veille (conservé pendant 30 jours)."""
+
+    __tablename__ = "facebook_watch_alerts"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    source_url: Mapped[str] = mapped_column(String(2048), index=True)
+    content_key: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    post_url: Mapped[str] = mapped_column(String(2048))
+    text: Mapped[str] = mapped_column(Text)
+    author: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    matched_keywords: Mapped[str] = mapped_column(String(500), default="")
+    direct_post_url: Mapped[bool] = mapped_column(default=False)
+    first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

@@ -33,11 +33,13 @@ def _max_urgency(a: str, b: str) -> str:
 
 
 def _merge_sentiment(a: str, b: str) -> str:
-    """Fusion par défaut, les conflits sont arbitrés ailleurs avec signaux locaux."""
+    """Fusion : le négatif prime ; neutre + positif → positif ; neutre + neutre → neutre."""
     if a == b:
         return a
     if a == "négatif" or b == "négatif":
         return "négatif"
+    if a == "neutre" or b == "neutre":
+        return "positif" if (a == "positif" or b == "positif") else "neutre"
     if a == "positif" or b == "positif":
         return "positif"
     return "neutre"
@@ -52,6 +54,15 @@ def _resolve_sentiment_conflict(kw_sent: str, ai_sent: str, text: str) -> str:
         return "positif"
     if neg >= pos + 1 and kw_sent == "négatif":
         return "négatif"
+    if kw_sent == "neutre":
+        if ai_sent == "positif":
+            return "positif" if pos > neg else "neutre"
+        if ai_sent == "négatif":
+            if neg > pos or (neg > 0 and neg >= pos):
+                return "négatif"
+            if pos == 0 and neg == 0:
+                return "négatif"
+            return "neutre"
     return _merge_sentiment(kw_sent, ai_sent)
 
 
@@ -86,32 +97,65 @@ def categorize_text_detail(text: str) -> tuple[str, str, str, str]:
     if _is_short_ambiguous_text(text, k_cat):
         return k_cat, k_urg, k_sent, "keywords"
 
-    use_ollama = getattr(settings, "use_ollama_categorization", False)
-    if use_ollama:
-        oll = categorize_ollama(text)
-        if oll is not None:
-            o_cat, o_urg, o_sent = oll
-            cat = _merge_category(k_cat, o_cat)
-            urg = _max_urgency(k_urg, o_urg)
-            sent = _resolve_sentiment_conflict(k_sent, o_sent, text)
-            return cat, urg, sent, "ollama"
-        return k_cat, k_urg, k_sent, "ollama_failed"
+    order = (getattr(settings, "categorization_order", None) or "openai_first").strip().lower()
+    if order not in ("openai_first", "ollama_first"):
+        order = "openai_first"
 
-    use_openai = getattr(settings, "use_openai_categorization", True)
-    if not use_openai or not (settings.openai_api_key or "").strip():
+    use_ollama = bool(getattr(settings, "use_ollama_categorization", False))
+    use_openai_key = bool(
+        getattr(settings, "use_openai_categorization", True) and (settings.openai_api_key or "").strip()
+    )
+
+    def _from_openai() -> tuple[str, str, str, str] | None:
+        if not use_openai_key:
+            return None
+        ai = categorize_openai(text)
+        if ai is None:
+            return None
+        a_cat, a_urg, a_sent = ai
+        cat = _merge_category(k_cat, a_cat)
+        urg = _max_urgency(k_urg, a_urg)
+        sent = _resolve_sentiment_conflict(k_sent, a_sent, text)
+        return cat, urg, sent, "openai"
+
+    def _from_ollama() -> tuple[str, str, str, str] | None:
+        if not use_ollama:
+            return None
+        oll = categorize_ollama(text)
+        if oll is None:
+            return None
+        o_cat, o_urg, o_sent = oll
+        cat = _merge_category(k_cat, o_cat)
+        urg = _max_urgency(k_urg, o_urg)
+        sent = _resolve_sentiment_conflict(k_sent, o_sent, text)
+        return cat, urg, sent, "ollama"
+
+    if order == "openai_first":
+        r = _from_openai()
+        if r is not None:
+            return r
+        openai_failed = use_openai_key
+        r2 = _from_ollama()
+        if r2 is not None:
+            return r2
+        if use_ollama:
+            return k_cat, k_urg, k_sent, "ollama_failed"
+        if openai_failed:
+            return k_cat, k_urg, k_sent, "openai_failed"
         return k_cat, k_urg, k_sent, "keywords"
 
-    ai = categorize_openai(text)
-    if ai is None:
+    r = _from_ollama()
+    if r is not None:
+        return r
+    ollama_failed = use_ollama
+    r2 = _from_openai()
+    if r2 is not None:
+        return r2
+    if use_openai_key:
         return k_cat, k_urg, k_sent, "openai_failed"
-
-    a_cat, a_urg, a_sent = ai
-
-    cat = _merge_category(k_cat, a_cat)
-    urg = _max_urgency(k_urg, a_urg)
-    sent = _resolve_sentiment_conflict(k_sent, a_sent, text)
-
-    return cat, urg, sent, "openai"
+    if ollama_failed:
+        return k_cat, k_urg, k_sent, "ollama_failed"
+    return k_cat, k_urg, k_sent, "keywords"
 
 
 def categorize_text(text: str) -> tuple[str, str, str]:

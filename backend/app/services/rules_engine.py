@@ -108,7 +108,7 @@ def evaluate_workflow_actions(category: str | None, urgency: str | None, sentime
                 "action_type": "promo",
                 "title": "Code promo",
                 "detail": f"Generer {promo_code} ({promo_percent}%).",
-                "requires_email": False,
+                "requires_email": True,
                 "requires_phone": False,
             }
         )

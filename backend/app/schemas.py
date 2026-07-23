@@ -33,6 +33,7 @@ class FeedbackRead(BaseModel):
     category: str | None
     urgency: str | None
     sentiment: str | None
+    categorization_source: str | None = None
     created_at: datetime
 
 
@@ -50,11 +51,20 @@ class FeedbackWithActions(FeedbackRead):
     workflow_logs: list[WorkflowLogRead] = Field(default_factory=list)
 
 
+class FeedbackBulkDeleteIn(BaseModel):
+    ids: list[int] = Field(..., min_length=1)
+
+
+class FeedbackBulkDeleteOut(BaseModel):
+    deleted: int
+    not_found: list[int] = Field(default_factory=list)
+
+
 class FacebookCollectSummary(BaseModel):
     post_id: str | None
     post_preview: str | None = Field(
         default=None,
-        description="Résumé court (rétrocompat / API Meta) : extrait ou corps du post.",
+        description="Résumé court : extrait ou corps du post.",
     )
     post_preview_author: str | None = Field(default=None, description="Auteur / page (Selenium), si détecté.")
     post_preview_body: str | None = Field(default=None, description="Texte principal (Selenium), si détecté.")
@@ -72,6 +82,7 @@ class FacebookSeleniumCollectIn(BaseModel):
         max_length=2048,
         description="URL du post Facebook ; si absent, utilise FACEBOOK_SELENIUM_POST_URL dans .env",
     )
+    post_only: bool = False
 
     @field_validator("post_url", mode="before")
     @classmethod
@@ -89,6 +100,10 @@ class ScrapedCommentItem(BaseModel):
     external_ref: str = Field(..., max_length=255)
     display_author: str | None = Field(default=None, description="Nom affiché (heuristique).")
     display_body: str | None = Field(default=None, description="Texte du commentaire (heuristique).")
+    profile_url: str | None = Field(
+        default=None,
+        description="Lien public du profil Facebook, seulement si Selenium l'a trouvé dans le commentaire.",
+    )
 
 
 class FacebookSeleniumScrapeOut(BaseModel):
@@ -97,8 +112,56 @@ class FacebookSeleniumScrapeOut(BaseModel):
     post_preview: str | None = None
     post_preview_author: str | None = None
     post_preview_body: str | None = None
+    post_preview_profile_url: str | None = None
     comments_total: int
+    comments_excluded_no_profile: int = 0
     comments: list[ScrapedCommentItem] = Field(default_factory=list)
+
+
+class FacebookWatchScanIn(BaseModel):
+    """Source Facebook à vérifier manuellement pour la veille."""
+
+    source_url: str | None = Field(default=None, max_length=2048)
+    keywords: list[str] = Field(default_factory=lambda: ["Orange", "Orange Tunisie"])
+
+
+class FacebookWatchPost(BaseModel):
+    post_url: str
+    text: str
+    author: str | None = None
+    matched_keywords: list[str] = Field(default_factory=list)
+    direct_post_url: bool = True
+
+
+class FacebookWatchAlertRead(FacebookWatchPost):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    source_url: str
+    first_seen_at: datetime
+    last_seen_at: datetime
+
+    @field_validator("matched_keywords", mode="before")
+    @classmethod
+    def split_keywords(cls, value: object) -> object:
+        if isinstance(value, str):
+            return [part.strip() for part in value.split(",") if part.strip()]
+        return value
+
+
+class FacebookWatchScanOut(BaseModel):
+    source_url: str
+    checked_posts: int
+    matches: list[FacebookWatchPost] = Field(default_factory=list)
+    new_alerts: int = 0
+    active_alerts: list[FacebookWatchAlertRead] = Field(default_factory=list)
+
+
+class FacebookWatchJobOut(BaseModel):
+    job_id: str
+    status: str
+    message: str | None = None
+    result: FacebookWatchScanOut | None = None
 
 
 class CsvImportSummary(BaseModel):
@@ -110,9 +173,13 @@ class CsvImportSummary(BaseModel):
 
 class StatsSummary(BaseModel):
     total: int
+    high_urgency: int = 0
+    negative_sentiment: int = 0
+    last_7_days: int = 0
     by_category: dict[str, int] = Field(default_factory=dict)
     by_urgency: dict[str, int] = Field(default_factory=dict)
     by_sentiment: dict[str, int] = Field(default_factory=dict)
+    by_source: dict[str, int] = Field(default_factory=dict)
 
 
 class BotPreviewIn(BaseModel):
