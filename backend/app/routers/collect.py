@@ -5,7 +5,7 @@ import logging
 import re
 import threading
 import uuid
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 from sqlalchemy import delete, select
@@ -37,6 +37,7 @@ from app.services.social_scrape import (
     FacebookSeleniumError,
     clean_facebook_watch_text,
     filter_comments_with_usable_profile,
+    filter_out_post_author_comments,
     filter_scraped_comment_blocks,
     scrape_facebook_post_comments_selenium,
     scan_facebook_source_posts_selenium,
@@ -71,7 +72,7 @@ def _watch_posts_are_same(first: str, second: str) -> bool:
 
 
 def _active_watch_alerts(db: Session, source_url: str) -> list[FacebookWatchAlert]:
-    cutoff = datetime.utcnow() - timedelta(days=30)
+    cutoff = datetime.now(timezone.utc) - timedelta(days=30)
     db.execute(delete(FacebookWatchAlert).where(FacebookWatchAlert.last_seen_at < cutoff))
     db.commit()
     alerts = db.scalars(
@@ -187,10 +188,8 @@ def _run_facebook_watch_scan(source_url: str, keywords: list[str], db: Session) 
             # Facebook a fourni un permalien sans le contenu réel : ne jamais
             # afficher une alerte de référence générique à la place d'un post.
             continue
-        if not any(
-            keyword.casefold() in post.text.casefold()
-            for keyword in (body.keywords if body and body.keywords else ["Orange Tunisie", "OrangeTN", "Orange"])
-        ):
+        scan_keywords = keywords or ["Orange Tunisie", "OrangeTN", "Orange"]
+        if not any(keyword.casefold() in post.text.casefold() for keyword in scan_keywords):
             # La mention provenait d'un commentaire, d'une suggestion ou du DOM
             # Facebook, pas du contenu de la publication.
             continue
@@ -397,10 +396,73 @@ def scrape_facebook_selenium_only(
             chromedriver_path=settings.facebook_selenium_chromedriver_path,
             post_only=bool(body and body.post_only),
         )
+        # Facebook peut servir des sous-ensembles différents de commentaires
+        # selon le profil Chrome. Si la première session ne retourne presque
+        # aucun commentaire client, refaire un passage isolé et fusionner les
+        # résultats : cela évite de perdre un commentaire parent masqué dans un
+        # fil contenant une réponse de la page.
+        primary_customer_comments = filter_out_post_author_comments(
+            messages, profile_urls, preview_struct.author if preview_struct else None
+        )
+        # Une liste courte peut aussi être partielle : par exemple Facebook
+        # peut rendre 10 commentaires Selenium alors que 19 sont visibles sur
+        # le post. En dessous de 20 commentaires clients, compléter avec une
+        # seconde session isolée afin de récupérer les commentaires récents ou
+        # écartés par le classement « Most relevant ».
+        if len(primary_customer_comments) < 20:
+            try:
+                fallback_profile_dir = (
+                    f"{settings.facebook_selenium_chrome_user_data_dir}-fallback"
+                    if settings.facebook_selenium_chrome_user_data_dir
+                    else None
+                )
+                fallback_preview, fallback_messages, fallback_profiles = (
+                    scrape_facebook_post_comments_selenium(
+                        post_url,
+                        headless=settings.facebook_selenium_headless,
+                        max_scrolls=settings.facebook_selenium_max_scrolls,
+                        scroll_pause_sec=settings.facebook_selenium_scroll_pause_sec,
+                        initial_wait_sec=settings.facebook_selenium_initial_wait_sec,
+                        idle_scrolls_to_stop=settings.facebook_selenium_idle_scrolls_to_stop,
+                        skip_first_article=settings.facebook_selenium_skip_first_article,
+                        chrome_user_data_dir=fallback_profile_dir,
+                        chromedriver_path=settings.facebook_selenium_chromedriver_path,
+                        post_only=bool(body and body.post_only),
+                    )
+                )
+                if not preview_struct and fallback_preview:
+                    preview_struct = fallback_preview
+                messages.extend(fallback_messages)
+                for author_key, profile_url in fallback_profiles.items():
+                    if profile_url or author_key not in profile_urls:
+                        profile_urls[author_key] = profile_url
+            except Exception as e:
+                logger.info("selenium-scrape fallback session unavailable: %s", e)
         messages = filter_scraped_comment_blocks(messages)
+        messages = filter_out_post_author_comments(
+            messages, profile_urls, preview_struct.author if preview_struct else None
+        )
         comments_before_profile_filter = len(messages)
         messages = filter_comments_with_usable_profile(messages, profile_urls)
         comments_excluded_no_profile = comments_before_profile_filter - len(messages)
+        # Les deux sessions Selenium peuvent formater différemment le même
+        # commentaire (horodatage, caractères Unicode Facebook). Dédupliquer sur
+        # l'auteur de profil et le texte visible normalisé, plutôt que sur le
+        # bloc brut, afin de ne présenter qu'une fois chaque commentaire.
+        unique_messages: list[str] = []
+        seen_comment_keys: set[tuple[str, str]] = set()
+        for message in messages:
+            profile_author = selenium_profile_author_for_block(message, profile_urls)
+            display = split_scraped_block_for_display(
+                message, author_override=profile_author
+            )
+            author_key = selenium_author_profile_key(profile_author or display.author)
+            body_key = " ".join((display.body or "").split()).casefold().strip(" .·•")
+            comment_key = (author_key, body_key)
+            if not author_key or comment_key not in seen_comment_keys:
+                unique_messages.append(message)
+                seen_comment_keys.add(comment_key)
+        messages = unique_messages
     except FacebookSeleniumError as e:
         logger.warning("selenium-scrape: %s", e)
         raise HTTPException(
@@ -550,19 +612,8 @@ def bot_dispatch_actions(payload: WorkflowDispatchPreviewIn, db: Session = Depen
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"Action inconnue ou non applicable: {selected}",
             )
-    fake_feedback = Feedback(
-        id=0,
-        source="bot_preview",
-        raw_text=payload.text.strip(),
-        category=payload.category.strip(),
-        urgency=payload.urgency.strip(),
-        sentiment=payload.sentiment.strip(),
-        customer_email=(payload.customer_email or "").strip() or None,
-        customer_phone=(payload.customer_phone or "").strip() or None,
-    )
-
-    results = run_dispatch_actions_on_feedback(fake_feedback, actions)
-    # Persist bot action execution so it appears in the History panel.
+    # Persister le feedback avant l'envoi pour que les e-mails/SMS référencent
+    # le vrai identifiant (auparavant un id=0 fictif apparaissait dans les messages).
     fb = Feedback(
         source="bot_assistant",
         raw_text=payload.text.strip(),
@@ -575,6 +626,8 @@ def bot_dispatch_actions(payload: WorkflowDispatchPreviewIn, db: Session = Depen
     db.add(fb)
     db.commit()
     db.refresh(fb)
+
+    results = run_dispatch_actions_on_feedback(fb, actions)
 
     for item in results:
         db.add(
@@ -629,6 +682,9 @@ def collect_facebook_selenium_post_comments(
             chromedriver_path=settings.facebook_selenium_chromedriver_path,
         )
         messages = filter_scraped_comment_blocks(messages)
+        messages = filter_out_post_author_comments(
+            messages, profile_urls, preview_struct.author if preview_struct else None
+        )
         messages = filter_comments_with_usable_profile(messages, profile_urls)
     except FacebookSeleniumError as e:
         raise HTTPException(

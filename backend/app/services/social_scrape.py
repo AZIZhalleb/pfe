@@ -673,6 +673,31 @@ def _refine_scraped_author_body(
     )
 
 
+_TS_LEAD_PUNCT = "·•|-–—:>* \t\ufffd\u200b\u200e\u200f"
+_TS_WORD_RE = re.compile(
+    r"^\d+\s*(?:sec|secs|min|mins|heures?|hrs?|hours?|jours?|semaines?|weeks?|"
+    r"mois|months?|ans?|années?|annees?|years?|sem)\b",
+    re.IGNORECASE,
+)
+_TS_COMPACT_RE = re.compile(r"^\d+\s*[smhdwy]\b", re.IGNORECASE)
+
+
+def _strip_leading_timestamp(text: str | None) -> str | None:
+    """Retire l'horodatage relatif Facebook en tête de commentaire (« 2d », « 1w », « 5 min »…)."""
+    if not text:
+        return text
+    out = _normalize_ws(text).lstrip(_TS_LEAD_PUNCT)
+    m = _TS_WORD_RE.match(out) or _TS_COMPACT_RE.match(out)
+    if m:
+        out = out[m.end() :].lstrip(_TS_LEAD_PUNCT)
+    low = out.lower()
+    for phrase in ("just now", "à l'instant", "a l'instant", "à l’instant"):
+        if low.startswith(phrase):
+            out = out[len(phrase) :].lstrip(_TS_LEAD_PUNCT)
+            break
+    return _normalize_ws(out)
+
+
 def split_scraped_block_for_display(raw: str, *, author_override: str | None = None) -> SeleniumPostPreview:
     """Nom + texte pour l’affichage d’un bloc commentaire scrapé (sans élément DOM)."""
     if not (raw or "").strip():
@@ -682,11 +707,12 @@ def split_scraped_block_for_display(raw: str, *, author_override: str | None = N
     if known_author and clean_raw.casefold().startswith(known_author.casefold()):
         body = _normalize_ws(clean_raw[len(known_author) :])
         body = _clean_scraped_comment_line(body) if body else ""
-        return _refine_scraped_author_body(
+        refined = _refine_scraped_author_body(
             known_author[:500],
             body[:12000] or None,
             raw,
         )
+        return SeleniumPostPreview(refined.author, _strip_leading_timestamp(refined.body) or refined.body)
     p = _preview_from_flat_text(raw)
     if p.author and p.body:
         out = SeleniumPostPreview(p.author[:500], p.body[:12000])
@@ -698,7 +724,8 @@ def split_scraped_block_for_display(raw: str, *, author_override: str | None = N
         out = SeleniumPostPreview(None, p.body[:12000])
     else:
         out = SeleniumPostPreview(None, (_normalize_ws(raw)[:12000] if raw else None))
-    return _refine_scraped_author_body(out.author, out.body, raw)
+    refined = _refine_scraped_author_body(out.author, out.body, raw)
+    return SeleniumPostPreview(refined.author, _strip_leading_timestamp(refined.body) or refined.body)
 
 
 def selenium_author_profile_key(author: str | None) -> str:
@@ -754,6 +781,63 @@ def filter_comments_with_usable_profile(
     return kept
 
 
+# Identités de la page Orange : tout commentaire signé par ces noms est une
+# réponse « admin » (pas un client) et doit être écarté.
+_PAGE_AUTHOR_KEYS = frozenset(
+    {
+        selenium_author_profile_key(n)
+        for n in ("Orange", "Orange Tunisie", "OrangeTN", "Orange TN", "Orange Tunisia")
+    }
+)
+
+
+def comment_is_from_post_author(raw: str, comment_author: str | None, post_author: str | None) -> bool:
+    """
+    True si le commentaire provient de la page / de l'auteur du post (réponse
+    « admin » type « Orange »), et non d'un client. Ces réponses ne sont pas
+    des réclamations et ne doivent pas apparaître dans les commentaires clients.
+    """
+    a = selenium_author_profile_key(comment_author)
+    p = selenium_author_profile_key(post_author)
+    if a and (a in _PAGE_AUTHOR_KEYS or (p and a == p)):
+        return True
+    # Badge « Author » / « Auteur » que Facebook affiche sur les réponses de
+    # l'auteur de la publication. Il apparaît en tête du bloc, parfois collé au
+    # nom (« Author عسلامة … »), donc on teste le premier mot des premières lignes.
+    seen = 0
+    for line in (raw or "").splitlines():
+        norm = _normalize_ws(line)
+        if not norm:
+            continue
+        first = norm.split()[0].strip(":·•|-–—").lower()
+        if first in ("author", "auteur"):
+            return True
+        seen += 1
+        if seen >= 6:
+            break
+    return False
+
+
+def filter_out_post_author_comments(
+    blocks: list[str],
+    profile_urls: dict[str, str],
+    post_author: str | None,
+) -> list[str]:
+    """Retire les réponses écrites par la page/auteur du post (ex. « Orange »)."""
+    kept: list[str] = []
+    for block in blocks:
+        author = selenium_profile_author_for_block(block, profile_urls)
+        if not author:
+            try:
+                author = split_scraped_block_for_display(block).author
+            except Exception:
+                author = None
+        if comment_is_from_post_author(block, author, post_author):
+            continue
+        kept.append(block)
+    return kept
+
+
 def _public_facebook_profile_url(href: str) -> str | None:
     """Garde uniquement les liens directs de profil Facebook, sans tracking."""
     raw = (href or "").strip()
@@ -802,7 +886,7 @@ def _public_facebook_profile_url(href: str) -> str | None:
     return f"https://www.facebook.com{path}"
 
 
-def _author_profile_from_article(
+def _author_profile_from_article(  # pragma: no cover - Selenium element adapter
     article: Any,
     By: Any,
     WebDriverException: type,
@@ -827,67 +911,7 @@ def _author_profile_from_article(
     return None
 
 
-def _validated_comment_profile_urls(
-    driver: Any,
-    profile_urls: dict[str, str],
-    WebDriverException: type,
-) -> dict[str, str]:
-    """
-    Garde uniquement les profils réellement consultables.
-
-    Dans un groupe, /groups/<id>/user/<id> peut pointer soit vers le profil
-    public du membre, soit vers l'identité temporaire d'un participant anonyme.
-    On suit donc le lien dans un onglet séparé et on exclut les pages
-    « contenu indisponible », plutôt que de décider sur la forme du nom.
-    """
-    unavailable_markers = (
-        "this content isn't available",
-        "content isn't available",
-        "ce contenu n’est pas disponible",
-        "ce contenu n'est pas disponible",
-        "page not available",
-        "page indisponible",
-    )
-    valid: dict[str, str] = {}
-    source_handle = driver.current_window_handle
-
-    for author_key, profile_url in profile_urls.items():
-        if not profile_url:
-            continue
-        profile_handle: str | None = None
-        try:
-            driver.execute_script("window.open('about:blank', '_blank');")
-            profile_handle = next(
-                handle for handle in driver.window_handles if handle != source_handle
-            )
-            driver.switch_to.window(profile_handle)
-            driver.get(profile_url)
-            time.sleep(0.35)
-            body = _normalize_ws(driver.find_element("tag name", "body").text or "").casefold()
-            resolved_url = _public_facebook_profile_url(driver.current_url)
-            # Un vrai profil affiche le nom de l'auteur. Une identité anonyme
-            # renvoie au contraire une page Facebook indisponible.
-            if (
-                resolved_url
-                and author_key
-                and author_key in body
-                and not any(marker in body for marker in unavailable_markers)
-            ):
-                valid[author_key] = resolved_url
-        except WebDriverException:
-            continue
-        finally:
-            try:
-                if profile_handle and profile_handle in driver.window_handles:
-                    driver.close()
-                driver.switch_to.window(source_handle)
-            except WebDriverException:
-                pass
-
-    return valid
-
-
-def _try_dom_author_body(article: Any, By: Any, WebDriverException: type) -> SeleniumPostPreview:
+def _try_dom_author_body(article: Any, By: Any, WebDriverException: type) -> SeleniumPostPreview:  # pragma: no cover - Selenium element adapter
     author: str | None = None
     body: str | None = None
     try:
@@ -1119,35 +1143,50 @@ def _sanitize_post_preview(preview: SeleniumPostPreview | None) -> SeleniumPostP
     return SeleniumPostPreview(author, body)
 
 
-def _collect_comment_blocks_from_articles(
+def _collect_comment_blocks_from_articles(  # pragma: no cover - Selenium DOM collection
     articles: list,
     texts: list[str],
     *,
-    skip_first_article: bool,
+    post_article_index: int | None,
     post_preview: SeleniumPostPreview | None,
     min_comment_chars: int,
     By: Any,
     WebDriverException: type,
 ) -> list[str]:
-    """Ne garde que des blocs commentaire (pas la légende du post ni le panneau global)."""
-    blocks: list[str] = []
-    first_raw = texts[0] if texts else None
+    """Ne garde que des blocs commentaire (pas la légende du post ni le panneau global).
 
-    if skip_first_article and articles and texts:
+    `post_article_index` : index de l'article qui EST réellement la publication
+    (ou None si la publication n'est pas un article, cas fréquent des URLs
+    /posts/pfbid… où la légende provient du texte de la page). On ne saute que
+    cet article-là ; tous les autres sont traités comme des commentaires, ce qui
+    évite de perdre un vrai commentaire placé en tête.
+    """
+    blocks: list[str] = []
+    has_post_article = (
+        post_article_index is not None and 0 <= post_article_index < len(articles)
+    )
+    post_raw = (
+        texts[post_article_index]
+        if (has_post_article and post_article_index < len(texts))
+        else None
+    )
+
+    if has_post_article:
         blocks.extend(
             _extract_nested_article_texts(
-                articles[0],
-                parent_flat_text=first_raw or "",
+                articles[post_article_index],
+                parent_flat_text=post_raw or "",
                 min_comment_chars=min_comment_chars,
                 By=By,
                 WebDriverException=WebDriverException,
             )
         )
         if not blocks:
-            blocks.extend(_extra_tail_after_post_body(first_raw or "", post_preview or SeleniumPostPreview(None, None), min_comment_chars))
+            blocks.extend(_extra_tail_after_post_body(post_raw or "", post_preview or SeleniumPostPreview(None, None), min_comment_chars))
 
-    start = 1 if skip_first_article and len(articles) > 1 else 0
-    for idx in range(start, len(articles)):
+    for idx in range(len(articles)):
+        if idx == post_article_index:
+            continue
         el = articles[idx]
         try:
             flat = _preserve_visible_lines(el.text or "")
@@ -1184,14 +1223,19 @@ def _collect_comment_blocks_from_articles(
                 if len(st) >= min_comment_chars and st != flat:
                     blocks.append(st[:12000])
 
+    # La publication est déjà exclue par son index explicite ci-dessus. Ne pas
+    # redonner `post_preview` ici : pour certains liens /posts/pfbid…, Facebook
+    # ne fournit pas d'article de publication et l'heuristique du preview peut
+    # reprendre le premier commentaire client comme « corps du post », ce qui le
+    # ferait rejeter à tort.
     return [
         b
         for b in blocks
-        if _should_keep_as_comment(b, post_preview=post_preview, first_article_raw=first_raw)
+        if _should_keep_as_comment(b, post_preview=None, first_article_raw=post_raw)
     ]
 
 
-def _extract_nested_article_texts(
+def _extract_nested_article_texts(  # pragma: no cover - Selenium nested DOM collection
     parent_article: Any,
     *,
     parent_flat_text: str,
@@ -1221,10 +1265,21 @@ def _extract_nested_article_texts(
         if parent_key and t == parent_key:
             continue
         out.append(t[:12000])
+
+    # Le commentaire PARENT lui-même (ex. le client) n'est pas un « article »
+    # imbriqué : sans ça, un commentaire avec réponses (souvent la réponse de la
+    # page Orange) écrasait le vrai commentaire client, qui disparaissait.
+    if out:
+        own = parent_key
+        for t in out:
+            own = own.replace(_normalize_ws(t), " ")
+        own = _normalize_ws(own)
+        if len(own) >= min_comment_chars and own != parent_key:
+            out.insert(0, own[:12000])
     return out
 
 
-def _extra_tail_after_post_body(
+def _extra_tail_after_post_body(  # pragma: no cover - Selenium parent-block fallback
     raw_flat: str,
     post_preview: SeleniumPostPreview,
     min_comment_chars: int,
@@ -1331,7 +1386,7 @@ def _kill_chrome_using_profile(user_data_dir: str) -> None:
         logger.debug("kill selenium chrome ignored", exc_info=True)
 
 
-def _start_chrome_driver(
+def _start_chrome_driver(  # pragma: no cover - requires local Chrome/driver integration
     webdriver: Any,
     Service: Any,
     ChromeDriverManager: Any,
@@ -1519,7 +1574,7 @@ def _to_mobile_facebook_url(url: str) -> str:
     return u
 
 
-def _facebook_shows_login_wall(driver: Any, By: Any, WebDriverException: type) -> bool:
+def _facebook_shows_login_wall(driver: Any, By: Any, WebDriverException: type) -> bool:  # pragma: no cover - Selenium DOM adapter
     """Mur de connexion strict (évite les faux positifs sur les posts publics)."""
     try:
         cur = (driver.current_url or "").lower()
@@ -1544,7 +1599,7 @@ def _facebook_shows_login_wall(driver: Any, By: Any, WebDriverException: type) -
     return False
 
 
-def _wait_for_facebook_feed(
+def _wait_for_facebook_feed(  # pragma: no cover - Selenium wait behavior
     driver: Any, *, is_reel: bool, WebDriverWait: Any, EC: Any, By: Any, TimeoutException: type
 ) -> bool:
     """Attend le contenu sans faire échouer tout le scrape."""
@@ -1564,7 +1619,7 @@ def _wait_for_facebook_feed(
     return False
 
 
-def _dedupe_web_elements(elements: list) -> list:
+def _dedupe_web_elements(elements: list) -> list:  # pragma: no cover - Selenium WebElement adapter
     seen: set[int] = set()
     out: list = []
     for el in elements:
@@ -1576,7 +1631,7 @@ def _dedupe_web_elements(elements: list) -> list:
     return out
 
 
-def _collect_article_nodes_from_page(driver: Any, By: Any, WebDriverException: type) -> list:
+def _collect_article_nodes_from_page(driver: Any, By: Any, WebDriverException: type) -> list:  # pragma: no cover - Selenium DOM adapter
     """Posts classiques + modale Reel / vidéo (dialog + role=comment)."""
     selectors = (
         "motion.div[role='dialog'] div[role='feed'] div[role='article']",
@@ -1598,7 +1653,7 @@ def _collect_article_nodes_from_page(driver: Any, By: Any, WebDriverException: t
     return _dedupe_web_elements(found)
 
 
-def _scroll_page_and_dialog(driver: Any) -> None:
+def _scroll_page_and_dialog(driver: Any) -> None:  # pragma: no cover - Selenium browser scrolling
     """Page entière + panneaux scrollables dans la modale (Reels / posts en overlay)."""
     driver.execute_script("window.scrollTo(0, document.body.scrollHeight);")
     driver.execute_script(
@@ -1618,7 +1673,7 @@ def _scroll_page_and_dialog(driver: Any) -> None:
     )
 
 
-def _try_expand_comments_ui(driver: Any, By: Any, WebDriverException: type) -> None:
+def _try_expand_comments_ui(driver: Any, By: Any, WebDriverException: type) -> None:  # pragma: no cover - Selenium browser UI
     """Ouvre ou met le focus sur le fil de commentaires (modale Reel, compteur « 25 comments »)."""
     try:
         for el in driver.find_elements(
@@ -1668,6 +1723,104 @@ def _try_expand_comments_ui(driver: Any, By: Any, WebDriverException: type) -> N
                     return
                 except WebDriverException:
                     continue
+
+
+def _expand_more_comments(driver: Any, By: Any, WebDriverException: type) -> int:  # pragma: no cover - Selenium browser UI
+    """
+    Clique les liens « Voir plus de commentaires » / « Afficher les réponses »
+    pour charger les commentaires que Facebook masque par défaut (posts et Reels).
+    Retourne le nombre d'éléments cliqués lors de ce passage.
+    """
+    clicked = 0
+    labels: list[str] = []
+    try:
+        # Uniquement des boutons : les ancres (a[href]) risquent de quitter la page.
+        candidates = driver.find_elements(
+            By.CSS_SELECTOR,
+            "div[role='button'], span[role='button']",
+        )
+    except WebDriverException:
+        return 0
+    for el in candidates[:300]:
+        try:
+            low = _normalize_ws(el.text or "").lower()
+        except WebDriverException:
+            continue
+        if not low or len(low) > 60:
+            continue
+        wants_comments = ("comment" in low or "commentaire" in low) and any(
+            w in low
+            for w in ("more", "plus", "previous", "précédent", "precedent", "view", "voir", "afficher")
+        )
+        wants_replies = "replies" in low or "réponses" in low or "reponses" in low
+        if not (wants_comments or wants_replies):
+            continue
+        try:
+            driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", el)
+            try:
+                el.click()
+            except WebDriverException:
+                driver.execute_script("arguments[0].click();", el)
+            clicked += 1
+            labels.append(low[:40])
+            time.sleep(0.45)
+        except WebDriverException:
+            continue
+        if clicked >= 20:
+            break
+    if clicked:
+        logger.info("fb-scrape: %d bouton(s) « voir plus » cliqué(s): %s", clicked, labels)
+    return clicked
+
+
+def _select_all_comments_sort(driver: Any, By: Any, WebDriverException: type) -> bool:  # pragma: no cover - Selenium browser UI
+    """
+    Bascule « Most relevant » vers « All comments » (ou « Newest ») lorsque
+    Facebook rend le menu. Les commentaires récents peuvent être absents du DOM
+    du classement par pertinence, même s'ils sont visibles dans l'interface.
+    """
+    trigger_labels = ("Most relevant", "Pertinents", "Plus pertinents")
+    target_labels = (
+        "All comments",
+        "Tous les commentaires",
+        "Toutes les commentaires",
+        "Newest",
+        "Les plus récents",
+        "Plus récents",
+    )
+
+    def _click_exact_label(labels: tuple[str, ...]) -> bool:
+        for label in labels:
+            try:
+                elements = driver.find_elements(
+                    By.XPATH, f"//*[normalize-space()={label!r}]"
+                )
+            except WebDriverException:
+                continue
+            for element in elements:
+                try:
+                    if not element.is_displayed():
+                        continue
+                    driver.execute_script(
+                        "arguments[0].scrollIntoView({block: 'center'});", element
+                    )
+                    try:
+                        element.click()
+                    except WebDriverException:
+                        driver.execute_script("arguments[0].click();", element)
+                    return True
+                except WebDriverException:
+                    continue
+        return False
+
+    if not _click_exact_label(trigger_labels):
+        return False
+    time.sleep(0.45)
+    selected = _click_exact_label(target_labels)
+    if selected:
+        logger.info("fb-scrape: tri des commentaires basculé vers tous/récents.")
+        time.sleep(0.7)
+    return selected
 
 
 _LINE_NOISE = frozenset(
@@ -1768,7 +1921,7 @@ def _extract_comments_from_flat_modal_text(
     return blocks
 
 
-def _collect_dir_auto_comment_bubbles(
+def _collect_dir_auto_comment_bubbles(  # pragma: no cover - Selenium dialog DOM
     driver: Any,
     By: Any,
     WebDriverException: type,
@@ -1802,7 +1955,7 @@ def _collect_dir_auto_comment_bubbles(
     return blocks
 
 
-def _collect_dialog_inner_text_blocks(
+def _collect_dialog_inner_text_blocks(  # pragma: no cover - Selenium dialog DOM
     driver: Any,
     *,
     min_comment_chars: int,
@@ -1825,7 +1978,7 @@ def _collect_dialog_inner_text_blocks(
     return blocks
 
 
-def _collect_all_reel_comment_sources(
+def _collect_all_reel_comment_sources(  # pragma: no cover - Selenium dialog DOM
     driver: Any,
     By: Any,
     WebDriverException: type,
@@ -1854,7 +2007,7 @@ def _collect_all_reel_comment_sources(
     return out
 
 
-def _collect_blocks_from_dialog_text_nodes(
+def _collect_blocks_from_dialog_text_nodes(  # pragma: no cover - Selenium dialog DOM
     driver: Any,
     By: Any,
     WebDriverException: type,
@@ -1893,7 +2046,7 @@ def _collect_blocks_from_dialog_text_nodes(
     return blocks
 
 
-def _import_selenium():
+def _import_selenium():  # pragma: no cover - depends on optional browser runtime
     try:
         from selenium import webdriver
         from selenium.common.exceptions import TimeoutException, WebDriverException
@@ -1921,7 +2074,7 @@ def _import_selenium():
     )
 
 
-def _scroll_feed_for_comments(
+def _scroll_feed_for_comments(  # pragma: no cover - Selenium browser scrolling
     driver: Any,
     *,
     collect_articles: Any,
@@ -1930,11 +2083,14 @@ def _scroll_feed_for_comments(
     idle_scrolls_to_stop: int,
     min_scrolls: int = 3,
     is_reel_or_video: bool = False,
+    expand: Any = None,
 ) -> list:
     """
     Fait défiler le fil et s’arrête dès que plus aucun nouveau bloc « article » n’apparaît
     (évite 15 scrolls inutiles quand tout est déjà chargé).
     Sur Reels, le compteur d’articles ne bouge pas toujours : minimum de scrolls plus élevé.
+    `expand` est un callback optionnel (driver -> int) qui déplie les commentaires
+    masqués à chaque passage pour en charger davantage.
     """
     max_scrolls = max(1, max_scrolls)
     idle_limit = max(1, idle_scrolls_to_stop)
@@ -1947,18 +2103,26 @@ def _scroll_feed_for_comments(
     for i in range(max_scrolls):
         _scroll_page_and_dialog(driver)
         time.sleep(pause)
+        expanded = 0
+        if expand is not None:
+            try:
+                expanded = expand(driver) or 0
+            except Exception:
+                expanded = 0
         count = len(collect_articles(driver))
-        if count <= prev_count:
+        # Un passage qui a cliqué « voir plus de commentaires » ne compte pas
+        # comme inactif : le contenu se charge parfois au passage suivant.
+        if count <= prev_count and not expanded:
             idle += 1
             if (i + 1) >= min_scrolls and idle >= idle_limit:
                 break
         else:
             idle = 0
-            prev_count = count
+            prev_count = max(prev_count, count)
     return collect_articles(driver)
 
 
-def scrape_facebook_post_comments_selenium(
+def scrape_facebook_post_comments_selenium(  # pragma: no cover - end-to-end browser integration
     post_url: str,
     *,
     headless: bool = True,
@@ -1991,77 +2155,6 @@ def scrape_facebook_post_comments_selenium(
         WebDriverWait,
         ChromeDriverManager,
     ) = _import_selenium()
-
-    def _build_chrome(
-        *,
-        headless_: bool,
-        user_data_dir: str,
-        host_resolver_rules: str = "",
-    ) -> Any:
-        opts = Options()
-        opts.page_load_strategy = "eager"
-        if headless_:
-            opts.add_argument("--headless=new")
-        opts.add_argument("--window-size=1400,1000")
-        opts.add_argument("--disable-gpu")
-        opts.add_argument("--no-sandbox")
-        opts.add_argument("--disable-dev-shm-usage")
-        opts.add_argument("--disable-extensions")
-        opts.add_argument("--disable-notifications")
-        # Ne pas forcer --no-proxy-server : sur certains réseaux Windows, Chrome doit
-        # utiliser le proxy système pour joindre Internet (sinon ERR_NAME_NOT_RESOLVED).
-        opts.add_argument("--disable-features=DnsOverHttps,AsyncDns,UseDnsHttpsSvcb")
-        opts.add_argument("--disable-ipv6")
-        if host_resolver_rules:
-            opts.add_argument(f"--host-resolver-rules={host_resolver_rules}")
-        opts.add_argument("--lang=fr-FR,fr")
-        opts.add_argument(
-            "--user-agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-            "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
-        )
-        opts.add_argument("--blink-settings=imagesEnabled=false")
-        opts.add_argument("--disable-blink-features=AutomationControlled")
-        opts.add_experimental_option("excludeSwitches", ["enable-automation"])
-        opts.add_experimental_option("useAutomationExtension", False)
-        ud, profile_dir = _resolve_selenium_chrome_profile(user_data_dir)
-        if ud:
-            opts.add_argument(f"--user-data-dir={ud}")
-            opts.add_argument(f"--profile-directory={profile_dir}")
-        svc = _build_chrome_service(
-            Service,
-            ChromeDriverManager,
-            chromedriver_path=chromedriver_path,
-        )
-        try:
-            return webdriver.Chrome(service=svc, options=opts)
-        except WebDriverException as e:
-            low = str(e).lower()
-            if "could not reach host" in low or "offline" in low:
-                logger.warning("Echec ChromeDriver explicite (%s), retry Selenium Manager.", e)
-                try:
-                    return webdriver.Chrome(options=opts)
-                except WebDriverException as e2:
-                    raise FacebookSeleniumError(
-                        "Impossible de démarrer Chrome (réseau ou ChromeDriver). "
-                        "Vérifiez Internet/VPN, fermez Chrome, ou définissez "
-                        "FACEBOOK_SELENIUM_CHROMEDRIVER_PATH dans backend/.env."
-                    ) from e2
-            if any(
-                x in low
-                for x in (
-                    "user data directory",
-                    "already in use",
-                    "session not created",
-                    "cannot create default profile",
-                    "devtoolsactiveport",
-                )
-            ):
-                raise FacebookSeleniumError(
-                    "Chrome n’a pas pu démarrer (profil verrouillé ou déjà utilisé). "
-                    "Fermez toutes les fenêtres Chrome, attendez quelques secondes, puis réessayez. "
-                    f"Dossier profil Selenium : {ud}."
-                ) from e
-            raise FacebookSeleniumError(f"Impossible de démarrer Chrome : {e}") from e
 
     def _collect_article_nodes(driver: Any) -> list:
         return _collect_article_nodes_from_page(driver, By, WebDriverException)
@@ -2157,17 +2250,21 @@ def scrape_facebook_post_comments_selenium(
             if is_reel:
                 _try_expand_comments_ui(driver, By, WebDriverException)
                 time.sleep(0.35)
+            else:
+                _select_all_comments_sort(driver, By, WebDriverException)
             articles = _scroll_feed_for_comments(
                 driver,
                 collect_articles=_collect_article_nodes,
-                max_scrolls=max_scrolls,
+                max_scrolls=max(max_scrolls, 18),
                 scroll_pause_sec=scroll_pause_sec,
-                idle_scrolls_to_stop=idle_scrolls_to_stop,
+                idle_scrolls_to_stop=max(idle_scrolls_to_stop, 3),
                 is_reel_or_video=is_reel,
+                expand=lambda d: _expand_more_comments(d, By, WebDriverException),
             )
+            logger.info("fb-scrape: %d article(s) chargé(s) après défilement + expansion.", len(articles))
             texts: list[str] = []
             profile_urls: dict[str, str] = {}
-            for el in articles[:28]:
+            for el in articles[:60]:
                 try:
                     t = _preserve_visible_lines(el.text or "")
                 except WebDriverException:
@@ -2187,11 +2284,13 @@ def scrape_facebook_post_comments_selenium(
             # prouvent pas que l'auteur d'un commentaire possède ce profil.
 
             post_preview: SeleniumPostPreview | None = None
+            post_article_index: int | None = None
             if skip_first_article and articles and texts:
                 # Sur une URL /posts/<id>, Facebook peut placer un commentaire
                 # avant la publication dans la liste des articles. On sélectionne
                 # donc le bloc qui contient le permalien exact de la publication.
                 post_index = 0
+                post_found_in_articles = False
                 post_id_match = re.search(r"/(?:posts|permalink)/(\d+)", urlparse(url).path, re.I)
                 if post_id_match:
                     post_id = post_id_match.group(1)
@@ -2205,6 +2304,7 @@ def scrape_facebook_post_comments_selenium(
                             continue
                         if any(post_id in href for href in hrefs):
                             post_index = index
+                            post_found_in_articles = True
                             break
                 raw_flat = texts[post_index] if post_index < len(texts) else texts[0]
                 try:
@@ -2230,15 +2330,42 @@ def scrape_facebook_post_comments_selenium(
                 if page_preview and page_preview.body:
                     post_preview = page_preview
 
+                # Déterminer si un article EST réellement la publication :
+                #  - permalien du post trouvé dans un article, ou
+                #  - légende (extraite indépendamment de la page) contenue dans
+                #    le texte de cet article.
+                # Sinon (cas /posts/pfbid… sans article-publication), on ne saute
+                # AUCUN article : le 1er « article » est un vrai commentaire.
+                if post_found_in_articles:
+                    post_article_index = post_index
+                elif (
+                    page_preview
+                    and page_preview.body
+                    and post_index < len(texts)
+                    and _block_contains_post_body(texts[post_index], page_preview.body)
+                ):
+                    post_article_index = post_index
+
             comment_blocks = _collect_comment_blocks_from_articles(
                 articles,
                 texts,
-                skip_first_article=skip_first_article,
+                post_article_index=post_article_index,
                 post_preview=post_preview,
                 min_comment_chars=min_comment_chars,
                 By=By,
                 WebDriverException=WebDriverException,
             )
+            # Filet de sécurité : Facebook peut représenter un fil comme un
+            # article-parent + des articles-réponses imbriqués. Les heuristiques
+            # de découpage gardent alors parfois seulement une réponse. Chaque
+            # texte visible dont le premier auteur a un vrai lien de profil est
+            # donc aussi ajouté comme candidat. Le dédoublonnage ultérieur garde
+            # une seule occurrence et les réponses de la page sont filtrées par
+            # le routeur; un commentaire client parent ne peut plus disparaître.
+            for raw in texts:
+                author = selenium_profile_author_for_block(raw, profile_urls)
+                if author and profile_urls.get(selenium_author_profile_key(author)):
+                    comment_blocks.append(raw)
 
             if not comment_blocks and texts:
                 for raw in texts:
@@ -2287,10 +2414,10 @@ def scrape_facebook_post_comments_selenium(
                     continue
                 seen.add(key)
                 out.append((_preserve_visible_lines(block) or key)[:12000])
-            profile_urls = _validated_comment_profile_urls(
-                driver,
-                profile_urls,
-                WebDriverException,
+            logger.info(
+                "fb-scrape: %d commentaire(s) extrait(s), %d profil(s) détecté(s).",
+                len(out),
+                len([u for u in profile_urls.values() if u]),
             )
             return post_preview, out, profile_urls
 
@@ -2408,249 +2535,10 @@ def _facebook_post_urls_from_html(page_source: str, group_source_url: str) -> li
     return unique
 
 
-def _open_facebook_search_result_permalink(
-    driver: Any,
-    By: Any,
-    WebDriverException: type,
-    search_url: str,
-    excerpt: str,
-    keyword: str,
-) -> str | None:
-    """
-    Clique la carte du résultat comme l'utilisateur. Facebook ouvre alors le post
-    et remplace l'URL par /permalink/... ou /posts/... .
-    """
-    try:
-        if "/search/" not in (driver.current_url or "").lower():
-            driver.get(search_url)
-            time.sleep(1.5)
-        ignored_words = {
-            "orange",
-            "tunisie",
-            "facebook",
-            "posts",
-            "post",
-            "posted",
-            "date",
-            "you",
-            "seen",
-            "reply",
-            "share",
-        }
-        excerpt_words = [
-            word.casefold()
-            for word in re.findall(r"[\wÀ-ÿ]{4,}", _normalize_ws(excerpt))
-            if word.casefold() not in ignored_words
-        ][:18]
-        candidates: list[tuple[int, Any]] = []
-        for article in driver.find_elements(By.CSS_SELECTOR, "div[role='article']"):
-            try:
-                article_text = _normalize_ws(_preserve_visible_lines(article.text or ""))
-            except WebDriverException:
-                continue
-            article_folded = article_text.casefold()
-            if keyword.casefold() not in article_folded:
-                continue
-            score = sum(word in article_folded for word in excerpt_words)
-            if excerpt_words and score == 0:
-                continue
-            candidates.append((score, article))
-        for _, article in sorted(candidates, key=lambda candidate: candidate[0], reverse=True):
-            try:
-                driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", article)
-                # Le clic sur le post (ou son horodatage) fait apparaître le permalien.
-                click_targets = [article]
-                try:
-                    click_targets.extend(
-                        article.find_elements(
-                            By.CSS_SELECTOR,
-                            "a[href*='/posts/'], a[href*='/permalink/'], a[href*='multi_permalinks'], a[role='link']",
-                        )[:6]
-                    )
-                except WebDriverException:
-                    pass
-                for target in click_targets:
-                    try:
-                        target.click()
-                    except WebDriverException:
-                        try:
-                            driver.execute_script("arguments[0].click();", target)
-                        except WebDriverException:
-                            continue
-                    for _ in range(12):
-                        time.sleep(0.3)
-                        permalink = _public_facebook_post_url(driver.current_url)
-                        if permalink:
-                            return permalink
-                        # Certains clics mettent le permalien dans le HTML avant l'URL.
-                        for candidate in _facebook_post_urls_from_html(driver.page_source, search_url):
-                            return candidate
-                # Fermer une éventuelle modale avant d'essayer la carte suivante.
-                try:
-                    driver.find_element(By.TAG_NAME, "body").send_keys("\ue00c")  # ESC
-                except WebDriverException:
-                    pass
-            except WebDriverException:
-                continue
-    except WebDriverException:
-        return None
-    return None
-
-
-def _is_facebook_profile_suggestion(text: str) -> bool:
-    """Ignore les cartes profil (ex. invitation ami) hors publications."""
-    folded = (text or "").casefold()
-    if re.search(r"\b(add friend|ajouter|followers?|mutual friends?|amis en commun)\b", folded):
-        return True
-    lines = [line.strip() for line in (text or "").splitlines() if line.strip()]
-    if not lines:
-        return True
-    # Nom seul, sans contenu de publication.
-    if len(lines) == 1 and len(lines[0]) < 40:
-        return True
-    return False
-
-
-def _permalink_from_article_element(article: Any, group_source_url: str, By: Any, WebDriverException: type) -> str | None:
-    """Lit d'abord les liens déjà présents dans la carte, sans clic."""
-    try:
-        for link in article.find_elements(By.CSS_SELECTOR, "a[href]"):
-            href = link.get_attribute("href") or ""
-            post_url = _public_facebook_post_url(href)
-            if post_url:
-                return post_url
-            if "multi_permalinks=" in href:
-                parsed = urlparse(href)
-                post_id = (parse_qs(parsed.query).get("multi_permalinks") or [""])[0]
-                group_match = re.search(r"/groups/([^/?#]+)", urlparse(group_source_url).path, re.I)
-                if post_id and group_match:
-                    return f"https://www.facebook.com/groups/{group_match.group(1)}/posts/{post_id}"
-        html = article.get_attribute("outerHTML") or ""
-        urls = _facebook_post_urls_from_html(html, group_source_url)
-        if urls:
-            return urls[0]
-    except WebDriverException:
-        return None
-    return None
-
-
-def _scan_group_search_articles_for_permalinks(
-    driver: Any,
-    By: Any,
-    WebDriverException: type,
-    search_url: str,
-    keyword: str,
-    seen_post_urls: set[str],
-    limit: int = 12,
-) -> list[SeleniumWatchPost]:
-    """
-    Dans la recherche de groupe, Facebook expose les permaliens dans le HTML.
-    On ouvre chaque post et on vérifie le mot-clé dans le texte de la page
-    (le contenu n'est pas toujours dans le premier role=article).
-    """
-    from selenium.common.exceptions import TimeoutException
-    from selenium.webdriver.support import expected_conditions as EC
-    from selenium.webdriver.support.ui import WebDriverWait
-
-    results: list[SeleniumWatchPost] = []
-    try:
-        driver.get(search_url)
-        time.sleep(3)
-        for _ in range(5):
-            try:
-                driver.execute_script("window.scrollTo(0, document.body.scrollHeight);")
-            except WebDriverException:
-                break
-            time.sleep(0.9)
-        candidate_urls = [
-            url for url in _facebook_post_urls_from_html(driver.page_source, search_url) if url not in seen_post_urls
-        ]
-    except WebDriverException:
-        return results
-
-    for post_url in candidate_urls:
-        if len(results) >= limit:
-            break
-        if post_url in seen_post_urls:
-            continue
-        try:
-            driver.get(post_url)
-            WebDriverWait(driver, 10).until(EC.presence_of_element_located((By.TAG_NAME, "body")))
-            time.sleep(1.5)
-            body_text = _preserve_visible_lines(driver.find_element(By.TAG_NAME, "body").text or "")
-            if keyword.casefold() not in body_text.casefold():
-                continue
-
-            post_text = ""
-            author = None
-            articles = driver.find_elements(By.CSS_SELECTOR, "div[role='article']")
-            for article in articles:
-                try:
-                    raw = clean_facebook_watch_text(_preserve_visible_lines(article.text or ""))
-                except WebDriverException:
-                    continue
-                if not raw or keyword.casefold() not in raw.casefold():
-                    continue
-                if _is_facebook_profile_suggestion(raw):
-                    continue
-                try:
-                    preview = _finalize_selenium_preview(article, raw, By, WebDriverException)
-                    post_text = clean_facebook_watch_text((preview.body or raw).strip())
-                    author = preview.author
-                except WebDriverException:
-                    post_text = raw
-                if post_text:
-                    break
-
-            if not post_text:
-                excerpts = _watch_search_excerpts(body_text, keyword)
-                for excerpt in excerpts:
-                    if _is_facebook_profile_suggestion(excerpt):
-                        continue
-                    if len(_normalize_ws(excerpt)) < 40:
-                        continue
-                    post_text = excerpt
-                    break
-            if not post_text:
-                continue
-
-            seen_post_urls.add(post_url)
-            results.append(
-                SeleniumWatchPost(
-                    post_url=post_url,
-                    text=post_text[:1500],
-                    author=author,
-                    matched_keywords=[keyword],
-                    direct_post_url=True,
-                )
-            )
-        except (TimeoutException, WebDriverException):
-            continue
-    return results
-
-
 def _watch_keywords_in_text(text: str, keywords: list[str]) -> list[str]:
     """Retient les mots-clés présents sous une forme insensible à la casse."""
     haystack = _normalize_ws(text).casefold()
     return [keyword for keyword in keywords if _normalize_ws(keyword).casefold() in haystack]
-
-
-def _watch_search_excerpts(text: str, keyword: str) -> list[str]:
-    """Extrait les résultats autour de chaque mention trouvée dans une recherche de groupe."""
-    lines = [line for line in clean_facebook_watch_text(text).splitlines() if line.strip()]
-    key = _normalize_ws(keyword).casefold()
-    excerpts: list[str] = []
-    seen: set[str] = set()
-    for index, line in enumerate(lines):
-        if key in line.casefold():
-            start = max(0, index - 2)
-            end = min(len(lines), index + 7)
-            excerpt = clean_facebook_watch_text("\n".join(lines[start:end]))[:1500]
-            excerpt_key = _normalize_ws(excerpt)
-            if excerpt_key and excerpt_key not in seen:
-                seen.add(excerpt_key)
-                excerpts.append(excerpt)
-    return excerpts
 
 
 def _watch_post_excerpt_from_page(text: str, keyword: str) -> str:
@@ -2775,7 +2663,7 @@ def clean_facebook_watch_text(text: str) -> str:
     return "\n".join(clean)
 
 
-def scan_facebook_source_posts_selenium(
+def scan_facebook_source_posts_selenium(  # pragma: no cover - end-to-end browser integration
     source_url: str,
     *,
     headless: bool = True,
@@ -2864,7 +2752,11 @@ def scan_facebook_source_posts_selenium(
                     WebDriverWait(driver, 10).until(EC.presence_of_element_located((By.TAG_NAME, "body")))
                     time.sleep(0.8)
                     body_text = driver.find_element(By.TAG_NAME, "body").text or ""
-                    post_text = _watch_post_excerpt_from_page(body_text, "Orange")
+                    post_text = ""
+                    for mention in matched_mentions or ["Orange"]:
+                        post_text = _watch_post_excerpt_from_page(body_text, mention)
+                        if post_text:
+                            break
                 except (TimeoutException, WebDriverException):
                     continue
                 if not post_text:

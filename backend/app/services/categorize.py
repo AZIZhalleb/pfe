@@ -94,6 +94,10 @@ def categorize_text_detail(text: str) -> tuple[str, str, str, str]:
     """
     kw = categorize_keywords(text)
     k_cat, k_urg, k_sent = kw
+    if k_cat == "commercial":
+        # Intention d'achat/commande explicite : ne pas laisser l'IA la
+        # reclasser en réclamation (négatif / urgence haute).
+        return k_cat, k_urg, k_sent, "keywords"
     if _is_short_ambiguous_text(text, k_cat):
         return k_cat, k_urg, k_sent, "keywords"
 
@@ -156,8 +160,3 @@ def categorize_text_detail(text: str) -> tuple[str, str, str, str]:
     if ollama_failed:
         return k_cat, k_urg, k_sent, "ollama_failed"
     return k_cat, k_urg, k_sent, "keywords"
-
-
-def categorize_text(text: str) -> tuple[str, str, str]:
-    c, u, s, _ = categorize_text_detail(text)
-    return c, u, s

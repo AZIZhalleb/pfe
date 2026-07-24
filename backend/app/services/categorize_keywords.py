@@ -142,6 +142,9 @@ STRONG_NEGATIVE: tuple[str, ...] = (
     "ma tjewbouch",
     "ma jawebtounich",
     "matousselnich",
+    "sans réponse",
+    "pas arrivée",
+    "pas arrivee",
     "ما جاوبتونيش",
     "ما جاوبوش",
     "ما رديتوش",
@@ -158,6 +161,39 @@ STRONG_NEGATIVE: tuple[str, ...] = (
     "w basif",
     "mesh normal",
     "mouch normal",
+)
+
+# Intention d'achat / de commande (aucune réclamation) — français, tunisien, arabizi, arabe.
+COMMERCIAL_INTENT: tuple[str, ...] = (
+    "je veux commander",
+    "je souhaite commander",
+    "je voudrais commander",
+    "je veux acheter",
+    "je voudrais acheter",
+    "passer une commande",
+    "passer commande",
+    "faire une commande",
+    "je veux souscrire",
+    "je souhaite souscrire",
+    "je veux m abonner",
+    "nheb nchri",
+    "nheb nachri",
+    "nheb naadi commande",
+    "naadi commande",
+    "nheb ncommandi",
+    "نحب نشري",
+    "نحب نشتري",
+    "باش نشري",
+    "نشري",
+    "نشتري",
+    "شراء",
+    "نحب نعدى كموند",
+    "نعدى كموند",
+    "نحب نعدي كموند",
+    "نعدي كموند",
+    "نحب نعمل كموند",
+    "نحب كموند",
+    "نحب نبدا كموند",
 )
 
 
@@ -259,9 +295,8 @@ def categorize_keywords(text: str) -> tuple[str, str, str]:
             "réseau",
             "rupture",
             "lenteur",
-            "lent",
         )
-    ):
+    ) or _word_re("lent").search(t):
         category = "produit_technique"
     elif any(
         w in t
@@ -289,6 +324,14 @@ def categorize_keywords(text: str) -> tuple[str, str, str]:
         category = "relation_client"
     else:
         category = "autre"
+
+    # --- Intention commerciale (achat / commande) sans réclamation ---
+    # Ex. « بربي نحب نعدى كموند » = « je veux passer une commande » : ce n'est pas
+    # une plainte et ne doit pas déclencher appel prioritaire / e-mail d'excuse.
+    if category == "autre":
+        _, _neg = sentiment_signal_counts(text)
+        if _neg == 0 and any(kw in t for kw in COMMERCIAL_INTENT):
+            category = "commercial"
 
     # --- Urgence ---
     high_urgency = (
@@ -343,6 +386,8 @@ def categorize_keywords(text: str) -> tuple[str, str, str]:
         "mestani",
         "mouch normal",
         "mesh normal",
+        "sans réponse",
+        "sans reponse",
         "ma jawebtounich",
         "ما جاوبتونيش",
         "ما جاوبوش",
@@ -372,5 +417,9 @@ def categorize_keywords(text: str) -> tuple[str, str, str]:
             ("furieux", "énervé", "enervé", "en colère", "inadmissible", "arnaque", "mécontent", "mecontent"),
         ):
             urgency = "moyenne"
+
+    # Une intention d'achat claire reste neutre et non urgente.
+    if category == "commercial":
+        return "commercial", "basse", "neutre"
 
     return category, urgency, sentiment

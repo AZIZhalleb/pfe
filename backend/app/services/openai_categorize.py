@@ -12,7 +12,7 @@ logger = logging.getLogger(__name__)
 from app.config import settings
 
 ALLOWED_CATEGORY = frozenset(
-    {"paiement", "logistique", "produit_technique", "relation_client", "autre"}
+    {"paiement", "logistique", "produit_technique", "relation_client", "commercial", "autre"}
 )
 ALLOWED_URGENCY = frozenset({"basse", "moyenne", "haute"})
 ALLOWED_SENTIMENT = frozenset({"positif", "neutre", "négatif"})
@@ -28,8 +28,10 @@ def categorize_openai(text: str) -> tuple[str, str, str] | None:
         "Tu analyses des messages clients (français, arabe, dialecte tunisien tounsia, et Arabizi). "
         "Réponds UNIQUEMENT avec un JSON, "
         "clés : category, urgency, sentiment (sans markdown).\n"
-        "- category : une parmi paiement, logistique, produit_technique, relation_client, autre. "
-        "Réseau mobile (4G/5G), Wi‑Fi, débit, connexion instable → produit_technique (pas paiement).\n"
+        "- category : une parmi paiement, logistique, produit_technique, relation_client, commercial, autre. "
+        "Réseau mobile (4G/5G), Wi‑Fi, débit, connexion instable → produit_technique (pas paiement). "
+        "Une simple demande d'achat / de commande / d'abonnement sans réclamation (ex. « نحب نعدى كموند », "
+        "« nheb nchri », « je veux commander ») → commercial (urgency basse, sentiment neutre).\n"
         "- urgency : basse | moyenne | haute. Une réclamation, colère, retard grave, menace ou demande "
         "impérative → moyenne ou haute. Un simple renseignement sans tension → basse.\n"
         "- sentiment : positif | neutre | négatif. Mécontentement, colère, insulte, menace, arnaque "
@@ -43,7 +45,8 @@ def categorize_openai(text: str) -> tuple[str, str, str] | None:
         'Message: "yaatikom saha service top" -> {"category":"relation_client","urgency":"basse","sentiment":"positif"}\n'
         'Message: "commande ma weselch baad 10 jours, brabi hal" -> {"category":"logistique","urgency":"haute","sentiment":"négatif"}\n'
         'Message: "nheb nakhles b carte ama paiement yrefused" -> {"category":"paiement","urgency":"moyenne","sentiment":"négatif"}\n'
-        'Message: "app mte3kom mriguel barcha, bravo" -> {"category":"produit_technique","urgency":"basse","sentiment":"positif"}'
+        'Message: "app mte3kom mriguel barcha, bravo" -> {"category":"produit_technique","urgency":"basse","sentiment":"positif"}\n'
+        'Message: "بربي نحب نعدى كموند" -> {"category":"commercial","urgency":"basse","sentiment":"neutre"}'
     )
     user = f"{few_shot}\n\nMessage client :\n{text.strip()[:8000]}"
 
