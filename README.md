@@ -1,5 +1,14 @@
 # Client Feedback Automation
 
+## CI (GitHub Actions)
+
+On push/PR, GitHub Actions runs:
+
+1. **Backend tests** — PostgreSQL service + `pytest` with the 60% coverage gate
+2. **Frontend build** — `npm ci` + `npm run build`
+
+Workflow file: `.github/workflows/ci.yml`
+
 ## PostgreSQL with Docker
 
 The application uses PostgreSQL by default. Start the database from the repository root:
