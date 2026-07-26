@@ -1,12 +1,13 @@
 # Render Blueprint — Continuous Deployment from GitHub
 # Docs: https://render.com/docs/blueprint-spec
 #
-# After connecting this repo in Render ("New Blueprint Instance"):
-# every push to the linked branch redeploys API + frontend (CD).
+# API + DB must share the same region (internal Postgres hostnames do not
+# resolve across regions).
 
 databases:
   - name: client-feedback-db
     plan: free
+    region: oregon
     databaseName: client_feedback
     user: feedback
 
@@ -15,7 +16,7 @@ services:
     name: client-feedback-api
     runtime: docker
     plan: free
-    region: frankfurt
+    region: oregon
     branch: devops
     dockerfilePath: ./backend/Dockerfile
     dockerContext: ./backend
@@ -49,6 +50,6 @@ services:
         source: /*
         destination: /index.html
     envVars:
-      # Must match the API service public URL on Render
+      # Actual public hostname assigned by Render (suffix may vary per account)
       - key: VITE_API_URL
-        value: https://client-feedback-api.onrender.com
+        value: https://client-feedback-api-ami0.onrender.com

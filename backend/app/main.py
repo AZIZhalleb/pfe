@@ -60,11 +60,35 @@ def _warmup_facebook_chrome() -> None:
         logger.warning("Préchauffage Chrome Selenium ignoré", exc_info=True)
 
 
+def _init_database_with_retry(*, attempts: int = 12, delay_sec: float = 5.0) -> None:
+    """Render DB DNS / readiness can lag right after create — retry before crashing."""
+    last_error: Exception | None = None
+    for attempt in range(1, max(1, attempts) + 1):
+        try:
+            Base.metadata.create_all(bind=engine)
+            migrate_sqlite_schema(engine)
+            migrate_feedbacks_columns(engine)
+            if attempt > 1:
+                logger.info("Database ready after %s attempt(s).", attempt)
+            return
+        except Exception as exc:
+            last_error = exc
+            logger.warning(
+                "Database not ready (attempt %s/%s): %s",
+                attempt,
+                attempts,
+                exc,
+            )
+            if attempt < attempts:
+                import time
+
+                time.sleep(delay_sec)
+    raise RuntimeError(f"Database unavailable after {attempts} attempts") from last_error
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    Base.metadata.create_all(bind=engine)
-    migrate_sqlite_schema(engine)
-    migrate_feedbacks_columns(engine)
+    await asyncio.to_thread(_init_database_with_retry)
     scheduler_task = None
     if settings.facebook_watch_scheduler_enabled and settings.facebook_watch_source_url.strip():
         scheduler_task = asyncio.create_task(_facebook_watch_scheduler())
