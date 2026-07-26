@@ -69,8 +69,9 @@ async def lifespan(app: FastAPI):
     if settings.facebook_watch_scheduler_enabled and settings.facebook_watch_source_url.strip():
         scheduler_task = asyncio.create_task(_facebook_watch_scheduler())
         logger.info("Veille Facebook automatique activée toutes les %s minutes.", settings.facebook_watch_interval_minutes)
-    # Ne bloque pas le démarrage de l’API : Chrome chauffe en parallèle.
-    asyncio.create_task(asyncio.to_thread(_warmup_facebook_chrome))
+    # Chrome warmup only when a Selenium profile is configured (skip in Docker/CI).
+    if settings.facebook_selenium_chrome_user_data_dir.strip():
+        asyncio.create_task(asyncio.to_thread(_warmup_facebook_chrome))
     try:
         yield
     finally:

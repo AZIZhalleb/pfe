@@ -17,5 +17,41 @@ services:
       retries: 12
       start_period: 5s
 
+  api:
+    build:
+      context: ./backend
+    restart: unless-stopped
+    ports:
+      - "${API_PORT:-18080}:8000"
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-feedback}:${POSTGRES_PASSWORD:-feedback}@db:5432/${POSTGRES_DB:-client_feedback}
+      USE_OPENAI_CATEGORIZATION: ${USE_OPENAI_CATEGORIZATION:-false}
+      USE_OLLAMA_CATEGORIZATION: ${USE_OLLAMA_CATEGORIZATION:-false}
+      FACEBOOK_WATCH_SCHEDULER_ENABLED: "false"
+      FACEBOOK_SELENIUM_HEADLESS: "true"
+      # Scraping Selenium needs a host Chrome profile; keep disabled in the API container.
+      FACEBOOK_SELENIUM_CHROME_USER_DATA_DIR: ""
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 8
+      start_period: 25s
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        VITE_API_URL: ${VITE_API_URL:-http://127.0.0.1:18080}
+    restart: unless-stopped
+    ports:
+      - "${FRONTEND_PORT:-5173}:80"
+    depends_on:
+      api:
+        condition: service_healthy
+
 volumes:
   postgres_data:

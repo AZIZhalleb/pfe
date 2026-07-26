@@ -80,3 +80,30 @@ jobs:
 
       - name: Build
         run: npm run build
+
+  docker-build:
+    name: Docker images
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build API image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./backend
+          push: false
+          tags: client-feedback-api:ci
+
+      - name: Build frontend image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./frontend
+          push: false
+          tags: client-feedback-frontend:ci
+          build-args: |
+            VITE_API_URL=http://127.0.0.1:18080

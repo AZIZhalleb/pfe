@@ -6,12 +6,36 @@ On push/PR, GitHub Actions runs:
 
 1. **Backend tests** — PostgreSQL service + `pytest` with the 60% coverage gate
 2. **Frontend build** — `npm ci` + `npm run build`
+3. **Docker images** — build API + frontend images (no push)
 
 Workflow file: `.github/workflows/ci.yml`
 
-## PostgreSQL with Docker
+## Full stack with Docker Compose
 
-The application uses PostgreSQL by default. Start the database from the repository root:
+From the repository root:
+
+```powershell
+docker compose up -d --build
+docker compose ps
+```
+
+Then open:
+
+- Frontend: http://127.0.0.1:5173
+- API docs: http://127.0.0.1:18080/docs
+- API health: http://127.0.0.1:18080/health
+
+Stop everything:
+
+```powershell
+docker compose down
+```
+
+Note: Facebook Selenium scraping still needs Chrome on your Windows host (`backend\start-api.ps1`). The API container is for the REST API + Postgres + UI demo.
+
+## PostgreSQL only (local API on Windows)
+
+The application uses PostgreSQL by default. Start only the database:
 
 ```powershell
 docker compose up -d db
