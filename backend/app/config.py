@@ -20,11 +20,16 @@ class Settings(BaseSettings):
     # Selenium — URL d’un **post** Facebook (pas seulement la page) ; Chrome requis sur la machine.
     facebook_selenium_post_url: str = ""
     facebook_selenium_headless: bool = True
-    facebook_selenium_max_scrolls: int = 5
-    facebook_selenium_scroll_pause_sec: float = 0.55
-    facebook_selenium_initial_wait_sec: float = 0.6
+    facebook_selenium_max_scrolls: int = 1
+    facebook_selenium_scroll_pause_sec: float = 0.2
+    facebook_selenium_initial_wait_sec: float = 0.15
     facebook_selenium_idle_scrolls_to_stop: int = 1
     facebook_selenium_skip_first_article: bool = True
+    # Mode rapide : pas de tri « All comments » / expand « voir plus » (gros gain de temps).
+    facebook_selenium_fast_mode: bool = True
+    # Seconde session Chrome uniquement si trop peu de commentaires (lent).
+    facebook_selenium_enable_fallback_session: bool = False
+    facebook_selenium_fallback_min_comments: int = 2
     facebook_selenium_chrome_user_data_dir: str = ""
     facebook_selenium_chromedriver_path: str = ""
     facebook_watch_source_url: str = ""

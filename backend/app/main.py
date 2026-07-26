@@ -15,6 +15,10 @@ from app.database import Base, SessionLocal, engine, get_db, migrate_feedbacks_c
 from app.routers import collect, feedbacks
 from app.schemas import FacebookWatchScanIn
 
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(levelname)s:%(name)s:%(message)s",
+)
 logger = logging.getLogger(__name__)
 
 
@@ -40,6 +44,22 @@ async def _facebook_watch_scheduler() -> None:
         await asyncio.to_thread(_run_scheduled_facebook_watch)
 
 
+def _warmup_facebook_chrome() -> None:
+    """Démarre Chrome en arrière-plan pour que le bouton scrape ne paie pas le cold start."""
+    try:
+        from app.services.social_scrape import warmup_shared_chrome_driver
+
+        ok = warmup_shared_chrome_driver(
+            headless=settings.facebook_selenium_headless,
+            chrome_user_data_dir=settings.facebook_selenium_chrome_user_data_dir,
+            chromedriver_path=settings.facebook_selenium_chromedriver_path,
+        )
+        if ok:
+            logger.info("Session Chrome Selenium préchauffée (scrapes suivants plus rapides).")
+    except Exception:
+        logger.warning("Préchauffage Chrome Selenium ignoré", exc_info=True)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     Base.metadata.create_all(bind=engine)
@@ -49,6 +69,8 @@ async def lifespan(app: FastAPI):
     if settings.facebook_watch_scheduler_enabled and settings.facebook_watch_source_url.strip():
         scheduler_task = asyncio.create_task(_facebook_watch_scheduler())
         logger.info("Veille Facebook automatique activée toutes les %s minutes.", settings.facebook_watch_interval_minutes)
+    # Ne bloque pas le démarrage de l’API : Chrome chauffe en parallèle.
+    asyncio.create_task(asyncio.to_thread(_warmup_facebook_chrome))
     try:
         yield
     finally:
@@ -56,6 +78,12 @@ async def lifespan(app: FastAPI):
             scheduler_task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await scheduler_task
+        try:
+            from app.services.social_scrape import shutdown_shared_chrome_driver
+
+            shutdown_shared_chrome_driver()
+        except Exception:
+            pass
 
 
 app = FastAPI(

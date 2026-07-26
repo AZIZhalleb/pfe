@@ -163,6 +163,79 @@ STRONG_NEGATIVE: tuple[str, ...] = (
     "mouch normal",
 )
 
+# Coupure réseau / connexion (réclamation technique) — FR + tunisien + arabe.
+NETWORK_SERVICE_WORDS: tuple[str, ...] = (
+    "reseau",
+    "réseau",
+    "rezzo",
+    "rizzo",
+    "rizoo",
+    "ريزو",
+    "الريزو",
+    "rézo",
+    "rezo",
+    "connexion",
+    "connection",
+    "كونيكسيون",
+    "كونكسيون",
+    "كوناكسيون",
+    "internet",
+    "wifi",
+    "wi-fi",
+    "4g",
+    "5g",
+    "3g",
+    "debit",
+    "débit",
+    "forfait",
+)
+
+NETWORK_DOWN_WORDS: tuple[str, ...] = (
+    "طايح",
+    "مقصوص",
+    "مقصوصة",
+    "مقطوع",
+    "مقطوعة",
+    "coupé",
+    "coupe",
+    "coupée",
+    "coupee",
+    "coupure",
+    "down",
+    "hors service",
+    "ne marche pas",
+    "ma yekhdemch",
+    "meyekhdemch",
+    "ما يخدمش",
+    "ماخدمش",
+    "ساقط",
+    "منقطع",
+    "منقطعة",
+)
+
+# Politesse seule (« شكرا », « merci ») ne doit pas transformer une panne en positif.
+POLITE_CLOSINGS: tuple[str, ...] = (
+    "merci",
+    "شكرا",
+    "شكرا برشا",
+    "svp",
+    "s il vous plait",
+    "s'il vous plaît",
+    "بربي",
+    "حل وشكرا",
+    "و شكرا",
+    "وشكرا",
+)
+
+
+def looks_like_network_outage(text: str) -> bool:
+    """True si le message décrit une panne/coupure réseau ou connexion."""
+    t = _normalize_tunisian(text)
+    has_network = any(w in t for w in NETWORK_SERVICE_WORDS)
+    has_down = any(w in t for w in NETWORK_DOWN_WORDS)
+    return has_network and has_down
+
+
 # Intention d'achat / de commande (aucune réclamation) — français, tunisien, arabizi, arabe.
 COMMERCIAL_INTENT: tuple[str, ...] = (
     "je veux commander",
@@ -206,6 +279,13 @@ def sentiment_signal_counts(text: str) -> tuple[int, int]:
     # "content"/"contente" en mot entier (pas dans mécontent)
     if _word_re("content").search(t) or _word_re("contente").search(t):
         pos += 1
+
+    # Panne réseau : signaux négatifs techniques + ignorer la politesse de fin.
+    if looks_like_network_outage(text):
+        neg += 2
+        for closing in POLITE_CLOSINGS:
+            if closing in t:
+                pos = max(0, pos - 1)
     return pos, neg
 
 
@@ -286,6 +366,9 @@ def categorize_keywords(text: str) -> tuple[str, str, str]:
             "wifi",
             "wi-fi",
             "connexion",
+            "connection",
+            "كونيكسيون",
+            "كونكسيون",
             "debit",
             "débit",
             "forfait",
@@ -293,10 +376,18 @@ def categorize_keywords(text: str) -> tuple[str, str, str]:
             "internet",
             "reseau",
             "réseau",
+            "rezzo",
+            "ريزو",
+            "الريزو",
+            "طايح",
+            "مقصوص",
+            "مقصوصة",
+            "مقطوع",
+            "مقطوعة",
             "rupture",
             "lenteur",
         )
-    ) or _word_re("lent").search(t):
+    ) or _word_re("lent").search(t) or looks_like_network_outage(text):
         category = "produit_technique"
     elif any(
         w in t
@@ -421,5 +512,13 @@ def categorize_keywords(text: str) -> tuple[str, str, str]:
     # Une intention d'achat claire reste neutre et non urgente.
     if category == "commercial":
         return "commercial", "basse", "neutre"
+
+    # Coupure réseau/connexion : forcer réclamation technique actionnable.
+    # Ex. « الريزو طايح .. كونيكسيون مقصوصة .. حل وشكرا »
+    if looks_like_network_outage(text):
+        category = "produit_technique"
+        sentiment = "négatif"
+        if urgency == "basse":
+            urgency = "moyenne"
 
     return category, urgency, sentiment

@@ -395,21 +395,17 @@ def scrape_facebook_selenium_only(
             chrome_user_data_dir=settings.facebook_selenium_chrome_user_data_dir,
             chromedriver_path=settings.facebook_selenium_chromedriver_path,
             post_only=bool(body and body.post_only),
+            fast_mode=settings.facebook_selenium_fast_mode,
         )
-        # Facebook peut servir des sous-ensembles différents de commentaires
-        # selon le profil Chrome. Si la première session ne retourne presque
-        # aucun commentaire client, refaire un passage isolé et fusionner les
-        # résultats : cela évite de perdre un commentaire parent masqué dans un
-        # fil contenant une réponse de la page.
+        # Optionnel : seconde session Chrome (lent, désactivé par défaut).
+        # Ne l’activer que si la première passe renvoie trop peu de commentaires.
         primary_customer_comments = filter_out_post_author_comments(
             messages, profile_urls, preview_struct.author if preview_struct else None
         )
-        # Une liste courte peut aussi être partielle : par exemple Facebook
-        # peut rendre 10 commentaires Selenium alors que 19 sont visibles sur
-        # le post. En dessous de 20 commentaires clients, compléter avec une
-        # seconde session isolée afin de récupérer les commentaires récents ou
-        # écartés par le classement « Most relevant ».
-        if len(primary_customer_comments) < 20:
+        if (
+            settings.facebook_selenium_enable_fallback_session
+            and len(primary_customer_comments) < settings.facebook_selenium_fallback_min_comments
+        ):
             try:
                 fallback_profile_dir = (
                     f"{settings.facebook_selenium_chrome_user_data_dir}-fallback"
@@ -428,6 +424,7 @@ def scrape_facebook_selenium_only(
                         chrome_user_data_dir=fallback_profile_dir,
                         chromedriver_path=settings.facebook_selenium_chromedriver_path,
                         post_only=bool(body and body.post_only),
+                        fast_mode=settings.facebook_selenium_fast_mode,
                     )
                 )
                 if not preview_struct and fallback_preview:
@@ -680,6 +677,7 @@ def collect_facebook_selenium_post_comments(
             skip_first_article=settings.facebook_selenium_skip_first_article,
             chrome_user_data_dir=settings.facebook_selenium_chrome_user_data_dir,
             chromedriver_path=settings.facebook_selenium_chromedriver_path,
+            fast_mode=settings.facebook_selenium_fast_mode,
         )
         messages = filter_scraped_comment_blocks(messages)
         messages = filter_out_post_author_comments(

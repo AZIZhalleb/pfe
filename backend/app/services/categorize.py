@@ -3,7 +3,11 @@
 import re
 
 from app.config import settings
-from app.services.categorize_keywords import categorize_keywords, sentiment_signal_counts
+from app.services.categorize_keywords import (
+    categorize_keywords,
+    looks_like_network_outage,
+    sentiment_signal_counts,
+)
 from app.services.ollama_categorize import categorize_ollama
 from app.services.openai_categorize import categorize_openai
 
@@ -98,6 +102,10 @@ def categorize_text_detail(text: str) -> tuple[str, str, str, str]:
         # Intention d'achat/commande explicite : ne pas laisser l'IA la
         # reclasser en réclamation (négatif / urgence haute).
         return k_cat, k_urg, k_sent, "keywords"
+    if looks_like_network_outage(text):
+        # Panne réseau/connexion : ne pas laisser Ollama transformer « شكرا »
+        # de politesse en sentiment positif (sinon workflow = none).
+        return "produit_technique", k_urg if k_urg != "basse" else "moyenne", "négatif", "keywords"
     if _is_short_ambiguous_text(text, k_cat):
         return k_cat, k_urg, k_sent, "keywords"
 

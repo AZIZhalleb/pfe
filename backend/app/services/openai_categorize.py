@@ -29,13 +29,13 @@ def categorize_openai(text: str) -> tuple[str, str, str] | None:
         "Réponds UNIQUEMENT avec un JSON, "
         "clés : category, urgency, sentiment (sans markdown).\n"
         "- category : une parmi paiement, logistique, produit_technique, relation_client, commercial, autre. "
-        "Réseau mobile (4G/5G), Wi‑Fi, débit, connexion instable → produit_technique (pas paiement). "
+        "Réseau mobile (4G/5G), Wi‑Fi, débit, connexion instable, ريزو طايح, كونيكسيون مقصوصة → produit_technique (pas paiement). "
         "Une simple demande d'achat / de commande / d'abonnement sans réclamation (ex. « نحب نعدى كموند », "
         "« nheb nchri », « je veux commander ») → commercial (urgency basse, sentiment neutre).\n"
         "- urgency : basse | moyenne | haute. Une réclamation, colère, retard grave, menace ou demande "
         "impérative → moyenne ou haute. Un simple renseignement sans tension → basse.\n"
-        "- sentiment : positif | neutre | négatif. Mécontentement, colère, insulte, menace, arnaque "
-        "→ négatif. Remerciements, satisfaction → positif.\n"
+        "- sentiment : positif | neutre | négatif. Mécontentement, panne, coupure, colère, arnaque "
+        "→ négatif. Un « شكرا » / « merci » en fin de réclamation n'est PAS un avis positif.\n"
         "- Le message peut mélanger français + tunisien + arabizi. Interprète le sens local tunisien avant classification.\n"
         "Sois réaliste : un client furieux ou une plainte sérieuse ne doit pas être classée neutre/basse "
         "sans bonne raison."
@@ -46,7 +46,8 @@ def categorize_openai(text: str) -> tuple[str, str, str] | None:
         'Message: "commande ma weselch baad 10 jours, brabi hal" -> {"category":"logistique","urgency":"haute","sentiment":"négatif"}\n'
         'Message: "nheb nakhles b carte ama paiement yrefused" -> {"category":"paiement","urgency":"moyenne","sentiment":"négatif"}\n'
         'Message: "app mte3kom mriguel barcha, bravo" -> {"category":"produit_technique","urgency":"basse","sentiment":"positif"}\n'
-        'Message: "بربي نحب نعدى كموند" -> {"category":"commercial","urgency":"basse","sentiment":"neutre"}'
+        'Message: "بربي نحب نعدى كموند" -> {"category":"commercial","urgency":"basse","sentiment":"neutre"}\n'
+        'Message: "الريزو طايح كونيكسيون مقصوصة حل وشكرا" -> {"category":"produit_technique","urgency":"moyenne","sentiment":"négatif"}'
     )
     user = f"{few_shot}\n\nMessage client :\n{text.strip()[:8000]}"
 

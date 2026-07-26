@@ -706,6 +706,7 @@ export default function App() {
   const [fbWatchAlertsExpanded, setFbWatchAlertsExpanded] = useState(true)
   const [fbScrapeUrl, setFbScrapeUrl] = useState('')
   const [fbScrapeLoading, setFbScrapeLoading] = useState(false)
+  const [fbScrapeElapsedSec, setFbScrapeElapsedSec] = useState(0)
   const [fbScrapeData, setFbScrapeData] = useState(null)
   const [fbScrapeMode, setFbScrapeMode] = useState('comments')
   const [fbScrapeRowBusy, setFbScrapeRowBusy] = useState(null)
@@ -894,6 +895,7 @@ export default function App() {
   async function runFacebookScrape(urlOverride = fbScrapeUrl, mode = 'comments') {
     const postUrl = normalizedFacebookUrl(urlOverride)
     setFbScrapeLoading(true)
+    setFbScrapeElapsedSec(0)
     setError(null)
     setFbScrapeData(null)
     setFbScrapeMode(mode)
@@ -903,6 +905,10 @@ export default function App() {
     setFbDispatchPhone({})
     setFbDispatchPanelAction({})
     setFbDispatchBusy(null)
+    const startedAt = Date.now()
+    const tick = window.setInterval(() => {
+      setFbScrapeElapsedSec(Math.floor((Date.now() - startedAt) / 1000))
+    }, 250)
     try {
       const payload = postUrl ? { post_url: postUrl, post_only: mode === 'post' } : {}
       const data = await fetchJSON('/collect/facebook/selenium-scrape', {
@@ -914,6 +920,7 @@ export default function App() {
     } catch (err) {
       setError(err.message)
     } finally {
+      window.clearInterval(tick)
       setFbScrapeLoading(false)
     }
   }
@@ -1331,7 +1338,7 @@ export default function App() {
               <span className="btn-loading-lottie" aria-hidden>
                 <Lottie animationData={scrapeLoadingAnimation} loop autoplay />
               </span>
-              Scraping...
+              Scraping… {fbScrapeElapsedSec}s
             </span>
           ) : (
             'Scraper les commentaires'
