@@ -36,10 +36,10 @@ services:
       - key: SMS_ENABLED
         value: "false"
 
+  # Static sites are always free on Render — do not set `plan` here.
   - type: web
     name: client-feedback-web
     runtime: static
-    plan: free
     branch: devops
     rootDir: frontend
     buildCommand: npm ci && npm run build
