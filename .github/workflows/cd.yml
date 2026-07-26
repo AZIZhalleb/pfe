@@ -1,0 +1,44 @@
+name: CD
+
+# Deploy to Render after a successful CI run on devops.
+# Optional: set these GitHub Actions secrets (Render → Service → Deploy Hook):
+#   RENDER_DEPLOY_HOOK_API
+#   RENDER_DEPLOY_HOOK_WEB
+#
+# If secrets are missing, this job is skipped (Render auto-deploy from Git can still work).
+
+on:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+
+jobs:
+  deploy-render:
+    name: Trigger Render deploy hooks
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_branch == 'devops' &&
+      github.event.workflow_run.event == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Deploy API
+        env:
+          HOOK: ${{ secrets.RENDER_DEPLOY_HOOK_API }}
+        run: |
+          if [ -z "$HOOK" ]; then
+            echo "RENDER_DEPLOY_HOOK_API not set — skip (use Render Git auto-deploy or add the secret)."
+            exit 0
+          fi
+          curl -fsS -X POST "$HOOK"
+          echo "API deploy hook triggered."
+
+      - name: Deploy frontend
+        env:
+          HOOK: ${{ secrets.RENDER_DEPLOY_HOOK_WEB }}
+        run: |
+          if [ -z "$HOOK" ]; then
+            echo "RENDER_DEPLOY_HOOK_WEB not set — skip."
+            exit 0
+          fi
+          curl -fsS -X POST "$HOOK"
+          echo "Frontend deploy hook triggered."

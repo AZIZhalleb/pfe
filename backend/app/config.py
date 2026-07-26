@@ -1,5 +1,6 @@
 from pathlib import Path
 
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Toujours charger backend/.env même si uvicorn est lancé depuis un autre répertoire.
@@ -16,6 +17,18 @@ class Settings(BaseSettings):
     )
 
     database_url: str = "postgresql://feedback:feedback@localhost:5432/client_feedback"
+    # CORS pour local + Render (CD)
+    cors_allow_origin_regex: str = (
+        r"http://(localhost|127\.0\.0\.1):\d+|https://[\w-]+\.onrender\.com"
+    )
+
+    @field_validator("database_url", mode="before")
+    @classmethod
+    def normalize_database_url(cls, value: object) -> object:
+        # Render / Heroku souvent fournissent postgres:// — SQLAlchemy attend postgresql://
+        if isinstance(value, str) and value.startswith("postgres://"):
+            return "postgresql://" + value[len("postgres://") :]
+        return value
 
     # Selenium — URL d’un **post** Facebook (pas seulement la page) ; Chrome requis sur la machine.
     facebook_selenium_post_url: str = ""

@@ -1,0 +1,54 @@
+# Render Blueprint — Continuous Deployment from GitHub
+# Docs: https://render.com/docs/blueprint-spec
+#
+# After connecting this repo in Render ("New Blueprint Instance"):
+# every push to the linked branch redeploys API + frontend (CD).
+
+databases:
+  - name: client-feedback-db
+    plan: free
+    databaseName: client_feedback
+    user: feedback
+
+services:
+  - type: web
+    name: client-feedback-api
+    runtime: docker
+    plan: free
+    region: frankfurt
+    branch: devops
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    healthCheckPath: /health
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: client-feedback-db
+          property: connectionString
+      - key: USE_OPENAI_CATEGORIZATION
+        value: "false"
+      - key: USE_OLLAMA_CATEGORIZATION
+        value: "false"
+      - key: FACEBOOK_WATCH_SCHEDULER_ENABLED
+        value: "false"
+      - key: FACEBOOK_SELENIUM_CHROME_USER_DATA_DIR
+        value: ""
+      - key: SMS_ENABLED
+        value: "false"
+
+  - type: web
+    name: client-feedback-web
+    runtime: static
+    plan: free
+    branch: devops
+    rootDir: frontend
+    buildCommand: npm ci && npm run build
+    staticPublishPath: dist
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html
+    envVars:
+      # Must match the API service public URL on Render
+      - key: VITE_API_URL
+        value: https://client-feedback-api.onrender.com

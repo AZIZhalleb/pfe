@@ -10,6 +10,42 @@ On push/PR, GitHub Actions runs:
 
 Workflow file: `.github/workflows/ci.yml`
 
+## CD (Render — free cloud)
+
+Continuous Deployment uses [Render](https://render.com) + the Blueprint file `render.yaml`.
+
+### One-time setup
+
+1. Create a free account on https://render.com and sign in with GitHub.
+2. Dashboard → **New** → **Blueprint**.
+3. Select repo `AZIZhalleb/pfe`, branch **`devops`**.
+4. Apply the Blueprint (`client-feedback-db`, `client-feedback-api`, `client-feedback-web`).
+5. Wait for the first deploy (free web services can take a few minutes; they may sleep when idle).
+
+Public URLs (default names):
+
+- API: `https://client-feedback-api.onrender.com/docs`
+- Frontend: `https://client-feedback-web.onrender.com`
+
+If Render assigns different hostnames, update `VITE_API_URL` on the static site to the real API URL and redeploy the frontend.
+
+### Optional: deploy hooks from GitHub Actions
+
+After CI succeeds on `devops`, workflow `.github/workflows/cd.yml` can call Render **Deploy Hooks**.
+
+In each Render service → **Settings** → **Deploy Hook** → copy URL, then in GitHub → **Settings** → **Secrets and variables** → **Actions** add:
+
+- `RENDER_DEPLOY_HOOK_API`
+- `RENDER_DEPLOY_HOOK_WEB`
+
+Even without these secrets, Render can still auto-deploy on every Git push when the Blueprint is connected.
+
+### Limits on free Render
+
+- Services sleep after inactivity (first request can be slow).
+- Facebook Selenium scraping is **not** available in the cloud (needs local Chrome).
+- Free Postgres plan availability depends on your Render account; create a paid/free DB in the UI if Blueprint DB creation fails.
+
 ## Full stack with Docker Compose
 
 From the repository root:
