@@ -29,8 +29,11 @@ services:
       USE_OLLAMA_CATEGORIZATION: ${USE_OLLAMA_CATEGORIZATION:-false}
       FACEBOOK_WATCH_SCHEDULER_ENABLED: "false"
       FACEBOOK_SELENIUM_HEADLESS: "true"
-      # Scraping Selenium needs a host Chrome profile; keep disabled in the API container.
+      # Profil Chrome Windows ne marche pas dans le conteneur Linux :
+      # pour Messenger/profils, lance l’API en local (start-api.ps1) avec
+      # FACEBOOK_SELENIUM_CHROME_USER_DATA_DIR dans backend/.env.
       FACEBOOK_SELENIUM_CHROME_USER_DATA_DIR: ""
+      FACEBOOK_SELENIUM_FAST_MODE: ${FACEBOOK_SELENIUM_FAST_MODE:-true}
     depends_on:
       db:
         condition: service_healthy

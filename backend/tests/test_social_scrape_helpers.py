@@ -4,9 +4,13 @@ from app.services.social_scrape import (
     _allowed_facebook_url,
     _facebook_post_urls_from_html,
     _facebook_url_host_alternatives,
+    _is_facebook_group_non_member_href,
     _normalize_facebook_post_url,
     _post_preview_from_page_text,
+    _preview_from_article_row,
     _public_facebook_post_url,
+    _public_facebook_profile_url,
+    _split_collapsed_author_comment,
     _watch_keywords_in_text,
     _watch_post_excerpt_from_page,
     _to_mobile_facebook_url,
@@ -143,6 +147,148 @@ def test_post_preview_is_parsed_before_comments():
     assert preview is not None
     assert preview.author == "Orange"
     assert preview.body == "Orange Tunisie lance une offre internet 5G pour les clients."
+
+
+def test_collapsed_split_dedupes_repeated_group_author_name():
+    preview = _split_collapsed_author_comment("Lass Sassi Lass Sassi")
+
+    assert preview.author == "Lass Sassi"
+    assert preview.body != "Sassi"
+
+
+def test_collapsed_split_repeated_name_keeps_real_body():
+    preview = _split_collapsed_author_comment(
+        "Lass Sassi Lass Sassi 🚨 Orange Tunisie c'est vraiment normal ? Zahrouni"
+    )
+
+    assert preview.author == "Lass Sassi"
+    assert preview.body is not None
+    assert "Orange Tunisie" in preview.body
+    assert "Zahrouni" in preview.body
+
+
+def test_group_fr_page_text_preview_without_english_marker():
+    page = (
+        "Mauvais Plan Tunisie\n"
+        "Lass Sassi\n"
+        "2h\n"
+        "🚨 Orange Tunisie... c'est vraiment normal ?\n"
+        "J'habite à Zahrouni - Ben Daha, dans une zone très fréquentée.\n"
+        "Most relevant\n"
+        "Aziz\n"
+        "Idem chez moi"
+    )
+
+    preview = _post_preview_from_page_text(page)
+
+    assert preview is not None
+    assert preview.author == "Lass Sassi"
+    assert preview.body is not None
+    assert "Orange Tunisie" in preview.body
+    assert "Zahrouni" in preview.body
+
+
+def test_french_published_marker_is_recognized():
+    page = (
+        "Lass Sassi a publié\n"
+        "Orange Tunisie débit faible à Zahrouni\n"
+        "Plus pertinents\n"
+        "Client\n"
+        "Ok"
+    )
+
+    preview = _post_preview_from_page_text(page)
+
+    assert preview is not None
+    assert preview.author == "Lass Sassi"
+    assert "Zahrouni" in (preview.body or "")
+
+
+def test_group_href_is_not_a_usable_profile_unless_member_path():
+    assert _is_facebook_group_non_member_href(
+        "https://www.facebook.com/groups/191265956175341"
+    )
+    assert _is_facebook_group_non_member_href(
+        "https://www.facebook.com/groups/191265956175341/posts/1457242932910964"
+    )
+    assert not _is_facebook_group_non_member_href(
+        "https://www.facebook.com/groups/191265956175341/user/123456"
+    )
+    assert not _is_facebook_group_non_member_href(
+        "https://www.facebook.com/groups/mauvais-plan-tunisie/user/123456"
+    )
+    assert _public_facebook_profile_url(
+        "https://www.facebook.com/groups/191265956175341"
+    ) is None
+    assert _public_facebook_profile_url(
+        "https://www.facebook.com/groups/191265956175341/user/123456"
+    ) == "https://www.facebook.com/profile.php?id=123456"
+    assert _public_facebook_profile_url(
+        "https://www.facebook.com/groups/mauvais-plan-tunisie/user/987"
+    ) == "https://www.facebook.com/profile.php?id=987"
+    assert _public_facebook_profile_url(
+        "https://www.facebook.com/people/Lass-Sassi/555666"
+    ) == "https://www.facebook.com/profile.php?id=555666"
+
+
+def test_best_profile_url_from_hrefs_prefers_member_link():
+    from app.services.social_scrape import _best_profile_url_from_hrefs
+
+    hrefs = [
+        "https://www.facebook.com/groups/191265956175341",
+        "https://www.facebook.com/groups/191265956175341/posts/1457242932910964",
+        "https://www.facebook.com/groups/191265956175341/user/4242",
+    ]
+    # Sans auteur : ne pas deviner
+    assert _best_profile_url_from_hrefs(hrefs) is None
+    assert _best_profile_url_from_hrefs(hrefs, author="Lass Sassi") == (
+        "https://www.facebook.com/profile.php?id=4242"
+    )
+
+
+def test_profile_url_from_facebook_html_json_and_group_member():
+    from app.services.social_scrape import _profile_url_from_facebook_html
+
+    html = (
+        '{"actors":[{"__typename":"User","name":"Lass Sassi","id":"99887766"}]}'
+        ' other noise '
+    )
+    assert _profile_url_from_facebook_html(html, "Lass Sassi") == (
+        "https://www.facebook.com/profile.php?id=99887766"
+    )
+
+    # Un autre user id voisin ne doit PAS être pris pour Lass Sassi
+    html_wrong = (
+        'Lass Sassi wrote something '
+        '{"__typename":"User","name":"Other Person","id":"11111111"} '
+        '"userID":"22222222"'
+    )
+    assert _profile_url_from_facebook_html(html_wrong, "Lass Sassi") is None
+
+    # Lien membre collé au nom OK
+    html3 = 'auteur Lass Sassi /groups/191265956175341/user/445566 suite'
+    assert _profile_url_from_facebook_html(html3, "Lass Sassi") == (
+        "https://www.facebook.com/profile.php?id=445566"
+    )
+
+    # Un seul membre ailleurs sur la page sans lien au nom → refusé
+    html2 = 'only one member /groups/191265956175341/user/112233 and no name match context'
+    assert _profile_url_from_facebook_html(html2, "Someone Else") is None
+
+
+def test_preview_from_article_row_prefers_js_author():
+    raw = (
+        "Mauvais Plan Tunisie\n"
+        "Lass Sassi\n"
+        "2h\n"
+        "🚨 Orange Tunisie... c'est vraiment normal ?\n"
+        "J'habite à Zahrouni."
+    )
+    preview = _preview_from_article_row("Lass Sassi", raw)
+
+    assert preview.author == "Lass Sassi"
+    assert preview.body is not None
+    assert "Orange Tunisie" in preview.body
 
 
 def test_watch_text_cleaning_removes_group_ui_noise():

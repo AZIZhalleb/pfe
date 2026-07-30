@@ -465,9 +465,48 @@ def _guess_author_prefix_len(words: list[str]) -> int:
             break
     if n == 0:
         return 0
+    # « Lass Sassi Lass » : le 3ᵉ token répète déjà le préfixe → garder Prénom + Nom.
+    if n >= 3 and words[2].casefold() in {words[0].casefold(), words[1].casefold()}:
+        n = 2
     if n >= len(words):
-        return min(len(words), 3)
+        return min(len(words), 2 if n == 2 else 3)
     return n
+
+
+def _collapse_repeated_author_tokens(words: list[str]) -> tuple[list[str], list[str]] | None:
+    """
+    Détecte un nom Facebook répété dans le scrape (ex. « Lass Sassi Lass Sassi »).
+
+    Retourne (mots_auteur, mots_corps) ou None.
+    """
+    if len(words) < 3:
+        return None
+    for name_len in (2, 1):
+        if len(words) < name_len + 1:
+            continue
+        name = words[:name_len]
+        name_cf = [w.casefold() for w in name]
+        # Répétition complète : Name Name …
+        if len(words) >= 2 * name_len and [w.casefold() for w in words[name_len : 2 * name_len]] == name_cf:
+            return name, words[2 * name_len :]
+        # Écho partiel : Name + token(s) déjà présents dans le nom
+        if words[name_len].casefold() in name_cf:
+            i = name_len
+            while i < len(words) and words[i].casefold() in name_cf:
+                i += 1
+            if i > name_len:
+                return name, words[i:]
+    return None
+
+
+def _looks_like_display_name_line(line: str) -> bool:
+    """Ligne courte type nom affiché Facebook (1–4 tokens Title-Case)."""
+    words = [w for w in _normalize_ws(line).split() if w]
+    if not (1 <= len(words) <= 4):
+        return False
+    if len(_normalize_ws(line)) > 80:
+        return False
+    return all(_token_is_latin_display_name_part(w) for w in words)
 
 
 def _tail_pair_looks_like_bad_split(rest: str, last_two: str, words: list[str], full: str) -> bool:
@@ -500,11 +539,19 @@ def _split_collapsed_author_comment(line: str) -> SeleniumPostPreview:
     - Cas arabe fréquent : tout sauf les 2 derniers mots = auteur (si la queue n’est pas suspecte).
     - Cas latin / mixte long : si les 2 derniers mots sont un minuscule fragment, préférer **Prénom + Nom**
       (2 premiers mots en Title Case) puis le reste comme commentaire.
+    - Nom répété par le DOM groupe : « Lass Sassi Lass Sassi » → auteur « Lass Sassi ».
     """
     s = _clean_scraped_comment_line(line)
     words = _strip_leading_body_noise_words(_trim_trailing_meta_tokens(s.split()))
     if not words:
         return SeleniumPostPreview(None, None)
+
+    collapsed = _collapse_repeated_author_tokens(words)
+    if collapsed is not None:
+        author_words, body_words = collapsed
+        author = _normalize_ws(" ".join(author_words))[:500] or None
+        body = _normalize_ws(" ".join(body_words))[:12000] or None
+        return SeleniumPostPreview(author, body)
 
     n_name = _guess_author_prefix_len(words)
     if n_name > 0 and n_name < len(words):
@@ -532,6 +579,41 @@ def _split_collapsed_author_comment(line: str) -> SeleniumPostPreview:
     if len(words) == 2:
         return SeleniumPostPreview(words[0][:500], words[1][:12000])
     return SeleniumPostPreview(None, words[0][:2000])
+
+
+def _preview_from_known_author(author: str, raw: str) -> SeleniumPostPreview:
+    """Construit un aperçu quand l’auteur JS/DOM est déjà connu."""
+    known = _normalize_ws(author)[:500] or None
+    if not known:
+        return _preview_from_flat_text(raw)
+    flat = _preview_from_flat_text(raw)
+    body = flat.body
+    if flat.author and flat.author.casefold() == known.casefold() and body:
+        return _refine_scraped_author_body(known, body, raw)
+    stripped = _strip_author_prefix(known, _normalize_ws(raw))
+    # Si le scrape a collé « Name Name body », retirer aussi la 2ᵉ occurrence.
+    if stripped:
+        stripped2 = _strip_author_prefix(known, stripped)
+        if stripped2 is not None and len(stripped2) < len(stripped):
+            stripped = stripped2
+    body = (stripped or body or "").strip() or None
+    if body:
+        body = _clean_scraped_comment_line(body)[:12000] or None
+    return _refine_scraped_author_body(known, body, raw)
+
+
+def _preview_from_article_row(author: str | None, raw: str) -> SeleniumPostPreview:
+    """Aperçu post à partir d’une ligne JS (auteur lien + texte article)."""
+    known = _normalize_ws(author or "") or None
+    if known:
+        return _preview_from_known_author(known, raw)
+    flat = _preview_from_flat_text(raw)
+    collapsed = _split_collapsed_author_comment(_clean_scraped_comment_line(raw))
+    flat_body_len = len(flat.body or "")
+    collapsed_body_len = len(collapsed.body or "")
+    if flat_body_len >= collapsed_body_len and (flat.author or flat.body):
+        return _refine_scraped_author_body(flat.author, flat.body, raw)
+    return _refine_scraped_author_body(collapsed.author or flat.author, collapsed.body or flat.body, raw)
 
 
 def _split_by_link_prefix(
@@ -638,10 +720,25 @@ def _preview_from_flat_text(raw: str) -> SeleniumPostPreview:
         return SeleniumPostPreview(None, _normalize_ws(raw)[:2000])
     if len(filtered) == 1:
         return _split_collapsed_author_comment(filtered[0])
+    # UI groupe : NomDuGroupe puis Poster puis corps
+    if (
+        len(filtered) >= 3
+        and _looks_like_display_name_line(filtered[0])
+        and _looks_like_display_name_line(filtered[1])
+        and len(filtered[1].split()) <= 3
+    ):
+        author = filtered[1]
+        rest_lines = filtered[2:]
+        while rest_lines and re.fullmatch(r"\d+\s*[hdwmy]?", rest_lines[0], re.I):
+            rest_lines = rest_lines[1:]
+        while rest_lines and rest_lines[0] in {"·", "•", "."}:
+            rest_lines = rest_lines[1:]
+        rest = _clean_scraped_comment_line(_normalize_ws(" ".join(rest_lines)))
+        return SeleniumPostPreview(author[:500], rest[:12000] if rest else None)
     # Première ligne courte = souvent le nom affiché ; le reste = contenu
     if len(filtered[0]) <= 120:
         rest = _clean_scraped_comment_line(_normalize_ws(" ".join(filtered[1:])))
-        return SeleniumPostPreview(filtered[0], rest[:2000] if rest else None)
+        return SeleniumPostPreview(filtered[0], rest[:12000] if rest else None)
     joined = _clean_scraped_comment_line(_normalize_ws(" ".join(filtered)))
     return SeleniumPostPreview(None, joined[:2000] if joined else None)
 
@@ -859,13 +956,21 @@ def _public_facebook_profile_url(href: str) -> str | None:
     if path.lower() == "/l.php":
         target = (parse_qs(parsed.query).get("u") or [""])[0]
         return _public_facebook_profile_url(unquote(target)) if target else None
+    # Hovercard / user.php?id=
+    if "user.php" in path.lower():
+        match = re.search(r"(?:^|&)id=(\d+)(?:&|$)", parsed.query)
+        if match:
+            return f"https://www.facebook.com/profile.php?id={match.group(1)}"
     # Dans les groupes, Facebook ne donne pas toujours /profile.php?id=… :
     # le nom du commentateur pointe vers /groups/<groupe>/user/<identifiant>.
     # Cet identifiant est bien celui du profil membre et permet de construire
     # une URL de profil exploitable pour le workflow.
-    group_member = re.fullmatch(r"/groups/\d+/user/(\d+)", path, flags=re.I)
+    group_member = re.fullmatch(r"/groups/[^/]+/user/(\d+)", path, flags=re.I)
     if group_member:
         return f"https://www.facebook.com/profile.php?id={group_member.group(1)}"
+    people = re.fullmatch(r"/people/[^/]+/(\d+)", path, flags=re.I)
+    if people:
+        return f"https://www.facebook.com/profile.php?id={people.group(1)}"
     blocked_prefixes = (
         "/posts",
         "/reel",
@@ -885,6 +990,7 @@ def _public_facebook_profile_url(href: str) -> str | None:
         "/settings",
         "/marketplace",
         "/gaming",
+        "/messages",
     )
     if path.lower().startswith(blocked_prefixes):
         return None
@@ -896,21 +1002,167 @@ def _public_facebook_profile_url(href: str) -> str | None:
     return f"https://www.facebook.com{path}"
 
 
+def _author_names_match(left: str | None, right: str | None) -> bool:
+    a = selenium_author_profile_key(left)
+    b = selenium_author_profile_key(right)
+    return bool(a and b and a == b)
+
+
+def _best_profile_url_from_hrefs(
+    hrefs: list[str] | tuple[str, ...] | None,
+    *,
+    author: str | None = None,
+) -> str | None:
+    """
+    Première URL de profil exploitable.
+    Si `author` est fourni, ne renvoie une URL que si le href est un profil
+    « membre de groupe » / profile.php — le filtrage par nom se fait ailleurs (DOM/JS).
+    Sans auteur, ne pas deviner (évite d’ouvrir le mauvais profil).
+    """
+    if not author:
+        return None
+    for href in hrefs or []:
+        url = _public_facebook_profile_url(str(href))
+        if url:
+            # Sans libellé du lien ici, on refuse les vanity URL ambiguës :
+            # on n’accepte que les ids numériques (profile.php?id= / people / group user).
+            if "profile.php?id=" in url:
+                return url
+    return None
+
+
+def _extract_user_id_near_author_name(snippet: str, author: str) -> str | None:
+    """Dans une fenêtre autour du nom, n’accepte que des motifs name↔id structurés."""
+    s = snippet or ""
+    author_norm = _normalize_ws(author or "")
+    if not s or not author_norm:
+        return None
+    name_re = re.escape(author_norm)
+    for pattern in (
+        rf'"name"\s*:\s*"{name_re}"\s*,\s*"id"\s*:\s*"(\d{{5,}})"',
+        rf'"id"\s*:\s*"(\d{{5,}})"\s*,\s*"name"\s*:\s*"{name_re}"',
+        rf'"name"\s*:\s*"{name_re}"[^\\]{{0,120}}?"id"\s*:\s*"(\d{{5,}})"',
+        rf'"id"\s*:\s*"(\d{{5,}})"[^\\]{{0,120}}?"name"\s*:\s*"{name_re}"',
+        rf'"__typename"\s*:\s*"User"[^\\]{{0,80}}?"name"\s*:\s*"{name_re}"[^\\]{{0,80}}?"id"\s*:\s*"(\d{{5,}})"',
+        rf'"__typename"\s*:\s*"User"[^\\]{{0,80}}?"id"\s*:\s*"(\d{{5,}})"[^\\]{{0,80}}?"name"\s*:\s*"{name_re}"',
+    ):
+        match = re.search(pattern, s, flags=re.I | re.DOTALL)
+        if match:
+            return match.group(1)
+    # Lien membre de groupe immédiatement autour du nom affiché (pas n’importe où).
+    for match in re.finditer(re.escape(author_norm), s, flags=re.I):
+        region = s[max(0, match.start() - 80) : min(len(s), match.end() + 160)]
+        uid = re.search(r"/groups/[^/\"'\\]+/user/(\d{5,})", region, flags=re.I)
+        if uid:
+            return uid.group(1)
+        uid = re.search(r"profile\.php\?id=(\d{5,})", region, flags=re.I)
+        if uid:
+            return uid.group(1)
+    return None
+
+
+def _profile_url_from_facebook_html(html: str, author: str | None) -> str | None:
+    """
+    Récupère profile.php?id=… depuis le HTML embarqué (Relay/JSON).
+    Strict : le nom de l’auteur doit être lié à l’id (évite un autre profil de la page).
+    """
+    raw = html or ""
+    author_norm = _normalize_ws(author or "")
+    if not raw or not author_norm:
+        return None
+
+    name_re = re.escape(author_norm)
+    for pattern in (
+        rf'"name"\s*:\s*"{name_re}"\s*,\s*"id"\s*:\s*"(\d{{5,}})"',
+        rf'"id"\s*:\s*"(\d{{5,}})"\s*,\s*"name"\s*:\s*"{name_re}"',
+        rf'"name"\s*:\s*"{name_re}"[^\\]{{0,220}}?"id"\s*:\s*"(\d{{5,}})"',
+        rf'"id"\s*:\s*"(\d{{5,}})"[^\\]{{0,220}}?"name"\s*:\s*"{name_re}"',
+        rf'"__typename"\s*:\s*"User"[^\\]{{0,120}}?"name"\s*:\s*"{name_re}"[^\\]{{0,120}}?"id"\s*:\s*"(\d{{5,}})"',
+        rf'"__typename"\s*:\s*"User"[^\\]{{0,120}}?"id"\s*:\s*"(\d{{5,}})"[^\\]{{0,120}}?"name"\s*:\s*"{name_re}"',
+    ):
+        m = re.search(pattern, raw, flags=re.I | re.DOTALL)
+        if m:
+            return f"https://www.facebook.com/profile.php?id={m.group(1)}"
+
+    for match in re.finditer(re.escape(author_norm), raw, flags=re.I):
+        start = max(0, match.start() - 200)
+        end = min(len(raw), match.end() + 200)
+        uid = _extract_user_id_near_author_name(raw[start:end], author_norm)
+        if uid:
+            return f"https://www.facebook.com/profile.php?id={uid}"
+    return None
+
+
+def _js_find_author_profile(driver: Any, author: str | None) -> str | None:  # pragma: no cover - Selenium JS bridge
+    """Cherche un lien profil dont le libellé correspond exactement à l’auteur du post."""
+    target = _normalize_ws(author or "")
+    if not target:
+        return None
+    try:
+        href = driver.execute_script(
+            """
+            const target = (arguments[0] || '').replace(/\\s+/g, ' ').trim().toLowerCase();
+            if (!target) return '';
+            const normalize = (s) => (s || '').replace(/\\s+/g, ' ').trim().toLowerCase()
+              .replace(/^profil de\\s+/i, '')
+              .replace(/'s profile$/i, '')
+              .replace(/\\s+profile$/i, '');
+            const scored = [];
+            for (const a of document.querySelectorAll('a[href]')) {
+              const href = a.href || '';
+              const h = href.toLowerCase();
+              if (!h.includes('facebook.com') && !h.includes('fb.com')) continue;
+              if (h.includes('/posts/') || h.includes('/reel/') || h.includes('/watch') || h.includes('permalink')) continue;
+              if (h.includes('/groups/') && !/\\/groups\\/[^/]+\\/user\\/\\d+/i.test(h)) continue;
+              const rawName = (a.innerText || a.getAttribute('aria-label') || '')
+                .replace(/\\s+/g, ' ').trim();
+              if (!rawName || rawName.length > 160) continue;
+              const name = normalize(rawName);
+              // Correspondance stricte uniquement (évite d’ouvrir un autre compte).
+              if (name !== target) continue;
+              let score = 1;
+              if (/profile\\.php\\?id=\\d+/i.test(h)) score = 6;
+              else if (/\\/groups\\/[^/]+\\/user\\/\\d+/i.test(h)) score = 6;
+              else if (/\\/people\\/[^/]+\\/\\d+/i.test(h)) score = 5;
+              else if (!h.includes('/groups/')) score = 3;
+              // Préférer les liens dans le premier article (publication).
+              const inFirstArticle = !!(a.closest("div[role='article']"));
+              if (inFirstArticle) score += 2;
+              scored.push({ href, score });
+            }
+            scored.sort((a, b) => b.score - a.score);
+            return scored.length ? scored[0].href : '';
+            """,
+            target,
+        )
+    except Exception:
+        return None
+    return _public_facebook_profile_url(str(href or ""))
+
+
 def _author_profile_from_article(  # pragma: no cover - Selenium element adapter
     article: Any,
     By: Any,
     WebDriverException: type,
+    *,
+    expected_author: str | None = None,
 ) -> tuple[str, str | None] | None:
     """Extrait le href cliquable du nom d'auteur visible dans un commentaire."""
     try:
         for link in article.find_elements(By.CSS_SELECTOR, "a[href]"):
             try:
-                author = _normalize_ws(link.text or "")
+                author = _normalize_ws(link.text or "") or _normalize_ws(
+                    link.get_attribute("aria-label") or ""
+                )
                 href = link.get_attribute("href") or ""
+                if _is_facebook_group_non_member_href(href):
+                    continue
                 profile_url = _public_facebook_profile_url(href)
             except WebDriverException:
                 continue
             if not author or len(author) > 160 or _is_fb_badge_label(author):
+                continue
+            if expected_author and not _author_names_match(author, expected_author):
                 continue
             if profile_url:
                 return author, profile_url
@@ -935,6 +1187,8 @@ def _try_dom_author_body(article: Any, By: Any, WebDriverException: type) -> Sel
             if not t or len(t) > 160:
                 continue
             if any(x in href for x in ("/posts/", "/reel/", "/videos/", "permalink", "/events/", "/watch")):
+                continue
+            if _is_facebook_group_non_member_href(href_raw):
                 continue
             if t.lower() in _NOISE_LINE or _is_fb_badge_label(t):
                 continue
@@ -2059,16 +2313,29 @@ def _js_extract_article_rows(driver: Any, *, limit: int = 50) -> list[dict[str, 
                 let author = '';
                 let profileUrl = '';
                 const hrefs = [];
+                const candidates = [];
                 for (const a of el.querySelectorAll('a[href]')) {
                   const href = a.href || '';
                   if (href) hrefs.push(href);
-                  const name = (a.innerText || '').replace(/\\s+/g, ' ').trim();
-                  if (author || !name || name.length > 160) continue;
+                  const name = (a.innerText || a.getAttribute('aria-label') || '')
+                    .replace(/\\s+/g, ' ').trim();
+                  if (!name || name.length > 160) continue;
                   const h = href.toLowerCase();
                   if (!h.includes('facebook.com') && !h.includes('fb.com')) continue;
                   if (h.includes('/posts/') || h.includes('/reel/') || h.includes('/watch') || h.includes('permalink')) continue;
-                  author = name;
-                  profileUrl = href;
+                  // Groupe : ignorer le lien du groupe, garder /groups/.../user/<id> (profil membre).
+                  if (h.includes('/groups/') && !/\\/groups\\/[^/]+\\/user\\/\\d+/i.test(h)) continue;
+                  let score = 1;
+                  if (/profile\\.php\\?id=\\d+/i.test(h)) score = 6;
+                  else if (/\\/groups\\/[^/]+\\/user\\/\\d+/i.test(h)) score = 6;
+                  else if (/\\/people\\/[^/]+\\/\\d+/i.test(h)) score = 5;
+                  else if (!h.includes('/groups/')) score = 3;
+                  candidates.push({ name, href, score });
+                }
+                candidates.sort((a, b) => b.score - a.score);
+                if (candidates.length) {
+                  author = candidates[0].name;
+                  profileUrl = candidates[0].href;
                 }
                 out.push({text, author, profileUrl, hrefs});
                 if (out.length >= limit) return out;
@@ -2569,10 +2836,14 @@ def scrape_facebook_post_comments_selenium(  # pragma: no cover - end-to-end bro
                 return [None] * _js_article_count(_driver)
 
             if fast_mode:
-                effective_scrolls = 2 if is_reel else max(1, min(max_scrolls, 1))
+                # Mode rapide : peu de scrolls, pas d’expand « voir plus ».
+                effective_scrolls = 2 if is_reel else max(1, min(max_scrolls, 2))
                 expand_cb = None
             else:
-                effective_scrolls = min(max(max_scrolls, 5), 6) if is_reel else min(max(1, max_scrolls), 3)
+                # Mode complet : charger davantage le fil + cliquer « voir plus ».
+                effective_scrolls = (
+                    min(max(max_scrolls, 5), 10) if is_reel else min(max(3, max_scrolls), 12)
+                )
                 expand_cb = lambda d: _expand_more_comments(d, By, WebDriverException)
             _scroll_feed_for_comments(
                 driver,
@@ -2591,12 +2862,14 @@ def scrape_facebook_post_comments_selenium(  # pragma: no cover - end-to-end bro
                 effective_scrolls,
             )
 
-            rows = _js_extract_article_rows(driver, limit=50)
+            rows = _js_extract_article_rows(driver, limit=120)
             texts = [str(row["text"]) for row in rows if row.get("text")]
             profile_urls: dict[str, str] = {}
             for row in rows:
                 author = str(row.get("author") or "")
                 profile_url = _public_facebook_profile_url(str(row.get("profileUrl") or ""))
+                if _is_facebook_group_non_member_href(str(row.get("profileUrl") or "")):
+                    continue
                 if not author or not profile_url:
                     continue
                 author_key = selenium_author_profile_key(author)
@@ -2627,10 +2900,83 @@ def scrape_facebook_post_comments_selenium(  # pragma: no cover - end-to-end bro
                             post_found_in_articles = True
                             break
                 raw_flat = texts[post_index] if post_index < len(texts) else texts[0]
+                row = rows[post_index] if post_index < len(rows) else {}
+                js_author = _normalize_ws(str(row.get("author") or "")) or None
+                js_profile_raw = str(row.get("profileUrl") or "")
+                if js_author and _is_facebook_group_non_member_href(js_profile_raw):
+                    js_author = None
                 if not post_preview or not post_preview.body:
-                    post_preview = _sanitize_post_preview(_split_collapsed_author_comment(raw_flat))
+                    # Préférer l’auteur JS (lien profil, hors groupe) + corps article / DOM.
+                    built = _preview_from_article_row(js_author, raw_flat)
+                    try:
+                        articles = driver.find_elements(By.CSS_SELECTOR, "div[role='article']")
+                        if post_index < len(articles):
+                            dom_built = _finalize_selenium_preview(
+                                articles[post_index], raw_flat, By, WebDriverException
+                            )
+                            author = js_author or dom_built.author or built.author
+                            body = dom_built.body or built.body
+                            if len(built.body or "") > len(body or ""):
+                                body = built.body
+                            if author:
+                                built = _preview_from_known_author(author, body or raw_flat)
+                            elif body:
+                                built = SeleniumPostPreview(None, body)
+                    except WebDriverException:
+                        pass
+                    post_preview = _sanitize_post_preview(built)
+                    if not post_preview or not post_preview.body:
+                        post_preview = _sanitize_post_preview(_split_collapsed_author_comment(raw_flat))
                 elif post_preview:
                     post_preview = _sanitize_post_preview(post_preview)
+                # Toujours résoudre le profil de l’auteur du post (même si le preview page était déjà OK).
+                if post_preview and post_preview.author:
+                    final_key = selenium_author_profile_key(post_preview.author)
+                    if final_key and not profile_urls.get(final_key):
+                        js_profile = None
+                        # 1) Lien JS uniquement si le libellé auteur du row = auteur du post
+                        if js_author and _author_names_match(js_author, post_preview.author):
+                            js_profile = _public_facebook_profile_url(js_profile_raw)
+                        # 2) Lien DOM dont le texte = nom exact
+                        if not js_profile:
+                            js_profile = _js_find_author_profile(driver, post_preview.author)
+                        # 3) Article Selenium, nom exact
+                        if not js_profile:
+                            try:
+                                articles = driver.find_elements(By.CSS_SELECTOR, "div[role='article']")
+                                if post_index < len(articles):
+                                    got = _author_profile_from_article(
+                                        articles[post_index],
+                                        By,
+                                        WebDriverException,
+                                        expected_author=post_preview.author,
+                                    )
+                                    if got and got[1]:
+                                        js_profile = got[1]
+                            except WebDriverException:
+                                pass
+                        # 4) JSON HTML strict name↔id (pas un id voisin quelconque)
+                        if not js_profile:
+                            try:
+                                page_html = driver.page_source or ""
+                                js_profile = _profile_url_from_facebook_html(
+                                    page_html, post_preview.author
+                                )
+                            except WebDriverException:
+                                js_profile = None
+                        if js_profile:
+                            profile_urls[final_key] = js_profile
+                            logger.info(
+                                "fb-scrape: profil post résolu pour %r -> %s",
+                                post_preview.author,
+                                js_profile,
+                            )
+                        else:
+                            logger.warning(
+                                "fb-scrape: profil introuvable pour l’auteur %r "
+                                "(aucun lien au nom exact).",
+                                post_preview.author,
+                            )
 
                 if post_found_in_articles:
                     post_article_index = post_index
@@ -2865,6 +3211,44 @@ def _watch_post_excerpt_from_page(text: str, keyword: str) -> str:
     return max(candidates, key=len, default="")
 
 
+def _is_facebook_group_non_member_href(href: str) -> bool:
+    """True pour un lien /groups/... qui n'est pas un profil membre /groups/.../user/<id>."""
+    raw = (href or "").strip().lower()
+    if "/groups/" not in raw:
+        return False
+    path = urlparse(raw if "://" in raw else f"https://www.facebook.com{raw}").path or ""
+    if re.fullmatch(r"/groups/[^/]+/user/\d+", path.rstrip("/"), flags=re.I):
+        return False
+    return True
+
+
+def _is_post_author_marker_line(line: str) -> bool:
+    """Ligne Facebook marquant le début de la publication (EN/FR)."""
+    s = (line or "").strip()
+    if not s:
+        return False
+    if re.match(r"^.+['’]s post$", s, re.I):
+        return True
+    if re.match(r"^.+\s+a publié(?:\s|$)", s, re.I):
+        return True
+    if re.match(r"^.+\s+posted in\b", s, re.I):
+        return True
+    if re.match(r"^publication de\s+.+$", s, re.I):
+        return True
+    return False
+
+
+def _author_from_post_marker_line(line: str) -> str | None:
+    s = (line or "").strip()
+    s = re.sub(r"['’]s post$", "", s, flags=re.I).strip()
+    s = re.sub(r"\s+a publié(?:\s.*)?$", "", s, flags=re.I).strip()
+    s = re.sub(r"\s+posted in\b.*$", "", s, flags=re.I).strip()
+    m = re.match(r"^publication de\s+(.+)$", s, re.I)
+    if m:
+        s = m.group(1).strip()
+    return s[:500] or None
+
+
 def _post_preview_from_page_text(text: str) -> SeleniumPostPreview | None:
     """Extrait la publication avant le premier commentaire du fil Facebook."""
     lines = [line.strip() for line in _preserve_visible_lines(text).splitlines() if line.strip()]
@@ -2880,15 +3264,39 @@ def _post_preview_from_page_text(text: str) -> SeleniumPostPreview | None:
         (
             index
             for index in range(comment_start - 1, -1, -1)
-            if re.match(r"^.+['’]s post$", lines[index], re.I)
+            if _is_post_author_marker_line(lines[index])
         ),
         None,
     )
-    if post_marker is None:
-        return None
+    author: str | None = None
+    candidates: list[str]
+    if post_marker is not None:
+        author = _author_from_post_marker_line(lines[post_marker])
+        candidates = lines[post_marker + 1 : comment_start]
+    else:
+        # UI groupe FR : pas de « Name's post » — chercher le corps puis le poster juste au-dessus.
+        candidates = lines[:comment_start]
+        start_probe = next(
+            (
+                index
+                for index, line in enumerate(candidates)
+                if len(_normalize_ws(line)) >= 12
+                and not re.fullmatch(r"\d+|[·.]+|\d+\s*[hdwmy]", line, re.I)
+                and not _looks_like_display_name_line(line)
+                and line.casefold() not in _NOISE_LINE
+            ),
+            None,
+        )
+        if start_probe is None:
+            return None
+        for index in range(start_probe - 1, -1, -1):
+            if _looks_like_display_name_line(candidates[index]):
+                author = candidates[index][:500]
+                candidates = candidates[index + 1 :]
+                break
+        else:
+            return None
 
-    author = re.sub(r"['’]s post$", "", lines[post_marker], flags=re.I).strip() or None
-    candidates = lines[post_marker + 1 : comment_start]
     # Facebook injecte parfois des caractères isolés avant le vrai texte.
     # Pour les publications détectées par la veille Orange, la première mention
     # Orange est le début fiable du message, après le nom du groupe et les
@@ -2899,13 +3307,14 @@ def _post_preview_from_page_text(text: str) -> SeleniumPostPreview | None:
     )
     if start is None:
         start = next(
-        (
-            index
-            for index, line in enumerate(candidates)
-            if len(_normalize_ws(line)) >= 12
-            and not re.fullmatch(r"\d+|[·.]+|\d+\s*[hdwmy]", line, re.I)
-        ),
-        None,
+            (
+                index
+                for index, line in enumerate(candidates)
+                if len(_normalize_ws(line)) >= 12
+                and not re.fullmatch(r"\d+|[·.]+|\d+\s*[hdwmy]", line, re.I)
+                and not _looks_like_display_name_line(line)
+            ),
+            None,
         )
     if start is None:
         return SeleniumPostPreview(author, None)

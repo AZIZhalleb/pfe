@@ -61,8 +61,7 @@ POSITIVE_PHRASES: tuple[str, ...] = (
     "yaatikom saha",
     "nhebbkom",
     "nhebkom",
-    "nheb",
-    "n7eb",
+    # "nheb" / "n7eb" : matching mot entier uniquement (évite faux positif dans d'autres mots)
     "3jebni",
     "ajebni",
     "3ayechkom",
@@ -211,6 +210,22 @@ NETWORK_DOWN_WORDS: tuple[str, ...] = (
     "ساقط",
     "منقطع",
     "منقطعة",
+    "faible",
+    "lent",
+    "lente",
+    "lenteur",
+    "instable",
+    "aucune connexion",
+    "pas de connexion",
+    "pas de connection",
+    "no connection",
+    "sans internet",
+    "sans connexion",
+    "plus internet",
+    "plus de reseau",
+    "plus de réseau",
+    "pas a la hauteur",
+    "pas à la hauteur",
 )
 
 # Politesse seule (« شكرا », « merci ») ne doit pas transformer une panne en positif.
@@ -278,6 +293,9 @@ def sentiment_signal_counts(text: str) -> tuple[int, int]:
 
     # "content"/"contente" en mot entier (pas dans mécontent)
     if _word_re("content").search(t) or _word_re("contente").search(t):
+        pos += 1
+    # Arabizi positif : nheb / n7eb en mot entier seulement
+    if _word_re("nheb").search(t) or _word_re("n7eb").search(t):
         pos += 1
 
     # Panne réseau : signaux négatifs techniques + ignorer la politesse de fin.

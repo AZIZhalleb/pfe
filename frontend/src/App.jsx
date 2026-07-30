@@ -361,8 +361,38 @@ function guessAuthorPrefixLen(words) {
     else break
   }
   if (n === 0) return 0
-  if (n >= words.length) return Math.min(words.length, 3)
+  // « Lass Sassi Lass » : le 3ᵉ token répète le préfixe → Prénom + Nom.
+  if (n >= 3) {
+    const a = words[0].toLowerCase()
+    const b = words[1].toLowerCase()
+    if (words[2].toLowerCase() === a || words[2].toLowerCase() === b) n = 2
+  }
+  if (n >= words.length) return Math.min(words.length, n === 2 ? 2 : 3)
   return n
+}
+
+function collapseRepeatedAuthorTokens(words) {
+  if (words.length < 3) return null
+  for (const nameLen of [2, 1]) {
+    if (words.length < nameLen + 1) continue
+    const name = words.slice(0, nameLen)
+    const nameCf = name.map((w) => w.toLowerCase())
+    if (
+      words.length >= 2 * nameLen &&
+      words
+        .slice(nameLen, 2 * nameLen)
+        .map((w) => w.toLowerCase())
+        .every((w, i) => w === nameCf[i])
+    ) {
+      return { author: name, body: words.slice(2 * nameLen) }
+    }
+    if (nameCf.includes(words[nameLen].toLowerCase())) {
+      let i = nameLen
+      while (i < words.length && nameCf.includes(words[i].toLowerCase())) i += 1
+      if (i > nameLen) return { author: name, body: words.slice(i) }
+    }
+  }
+  return null
 }
 
 function tailPairLooksLikeBadSplit(rest, lastTwo, words, full) {
@@ -387,6 +417,14 @@ function splitSeleniumLineFallback(text) {
   words = stripLeadingBodyNoiseWords(words)
   const full = cleaned
   if (!words.length) return { author: null, body: null }
+
+  const collapsed = collapseRepeatedAuthorTokens(words)
+  if (collapsed) {
+    return {
+      author: collapsed.author.join(' ') || null,
+      body: collapsed.body.join(' ') || null,
+    }
+  }
 
   const nName = guessAuthorPrefixLen(words)
   if (nName > 0 && nName < words.length) {

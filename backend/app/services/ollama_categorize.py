@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from urllib.parse import urljoin
 
 import httpx
@@ -57,7 +58,9 @@ def categorize_ollama(text: str) -> tuple[str, str, str] | None:
         'Message: "nheb nakhles b carte ama paiement yrefused" -> {"category":"paiement","urgency":"moyenne","sentiment":"négatif"}\n'
         'Message: "app mte3kom mriguel barcha, bravo" -> {"category":"produit_technique","urgency":"basse","sentiment":"positif"}\n'
         'Message: "بربي نحب نعدى كموند" -> {"category":"commercial","urgency":"basse","sentiment":"neutre"}\n'
-        'Message: "الريزو طايح كونيكسيون مقصوصة حل وشكرا" -> {"category":"produit_technique","urgency":"moyenne","sentiment":"négatif"}'
+        'Message: "الريزو طايح كونيكسيون مقصوصة حل وشكرا" -> {"category":"produit_technique","urgency":"moyenne","sentiment":"négatif"}\n'
+        'Message: "Orange debit extremement faible aucune connexion Internet" -> '
+        '{"category":"produit_technique","urgency":"haute","sentiment":"négatif"}'
     )
     user = f"{few_shot}\n\nMessage client :\n{text.strip()[:8000]}"
 
@@ -71,46 +74,59 @@ def categorize_ollama(text: str) -> tuple[str, str, str] | None:
         "format": "json",
     }
 
-    try:
-        r = httpx.post(_chat_url(base), json=payload, timeout=120.0)
-        r.raise_for_status()
-        data = r.json()
-        raw = data.get("message", {}).get("content")
-        if not raw:
-            logger.warning("Ollama réponse sans message.content : %s", str(data)[:300])
-            return None
-        obj = json.loads(raw) if isinstance(raw, str) else raw
-        if not isinstance(obj, dict):
-            return None
-        cat = str(obj.get("category", "autre")).strip().lower()
-        urg = str(obj.get("urgency", "basse")).strip().lower()
-        sent = str(obj.get("sentiment", "neutre")).strip().lower()
-        if sent in ("negatif", "negative"):
-            sent = "négatif"
-        if urg in ("haut", "high"):
-            urg = "haute"
-        if urg in ("moyen", "medium"):
-            urg = "moyenne"
-        if urg in ("bas", "low"):
-            urg = "basse"
-        if cat not in ALLOWED_CATEGORY:
-            cat = "autre"
-        if urg not in ALLOWED_URGENCY:
-            urg = "basse"
-        if sent not in ALLOWED_SENTIMENT:
-            sent = "neutre"
-        return cat, urg, sent
-    except httpx.HTTPStatusError as e:
-        body = ""
+    last_err: Exception | None = None
+    for attempt in range(2):
         try:
-            body = (e.response.text or "")[:500]
-        except Exception:
-            pass
-        logger.warning("Ollama HTTP %s : %s", e.response.status_code, body or e)
-        return None
-    except httpx.HTTPError as e:
-        logger.warning("Ollama requête : %s", e)
-        return None
-    except (KeyError, json.JSONDecodeError, ValueError, TypeError) as e:
-        logger.warning("Ollama réponse invalide : %s", e)
-        return None
+            r = httpx.post(_chat_url(base), json=payload, timeout=120.0)
+            r.raise_for_status()
+            data = r.json()
+            raw = data.get("message", {}).get("content")
+            if not raw:
+                logger.warning("Ollama réponse sans message.content : %s", str(data)[:300])
+                return None
+            if isinstance(raw, str):
+                cleaned = raw.strip()
+                if cleaned.startswith("```"):
+                    cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned, flags=re.I)
+                    cleaned = re.sub(r"\s*```$", "", cleaned)
+                obj = json.loads(cleaned)
+            else:
+                obj = raw
+            if not isinstance(obj, dict):
+                return None
+            cat = str(obj.get("category", "autre")).strip().lower()
+            urg = str(obj.get("urgency", "basse")).strip().lower()
+            sent = str(obj.get("sentiment", "neutre")).strip().lower()
+            if sent in ("negatif", "negative"):
+                sent = "négatif"
+            if urg in ("haut", "high"):
+                urg = "haute"
+            if urg in ("moyen", "medium"):
+                urg = "moyenne"
+            if urg in ("bas", "low"):
+                urg = "basse"
+            if cat not in ALLOWED_CATEGORY:
+                cat = "autre"
+            if urg not in ALLOWED_URGENCY:
+                urg = "basse"
+            if sent not in ALLOWED_SENTIMENT:
+                sent = "neutre"
+            return cat, urg, sent
+        except httpx.HTTPStatusError as e:
+            body = ""
+            try:
+                body = (e.response.text or "")[:500]
+            except Exception:
+                pass
+            last_err = e
+            logger.warning("Ollama HTTP %s (essai %s) : %s", e.response.status_code, attempt + 1, body or e)
+        except httpx.HTTPError as e:
+            last_err = e
+            logger.warning("Ollama requête (essai %s) : %s", attempt + 1, e)
+        except (KeyError, json.JSONDecodeError, ValueError, TypeError) as e:
+            last_err = e
+            logger.warning("Ollama réponse invalide (essai %s) : %s", attempt + 1, e)
+            break
+    if last_err is not None:
+        logger.warning("Ollama échec définitif : %s", last_err)
+    return None
