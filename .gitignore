@@ -6,9 +6,11 @@ venv/
 .env
 backend/dev.db
 backend/.coverage
+backend/coverage.xml
 .coverage
 htmlcov/
 .pytest_cache/
+.scannerwork/
 *.egg-info/
 dist/
 build/

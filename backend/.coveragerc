@@ -1,0 +1,10 @@
+[run]
+source = app
+relative_files = true
+omit =
+    */tests/*
+    */.venv/*
+
+[report]
+skip_empty = true
+show_missing = true

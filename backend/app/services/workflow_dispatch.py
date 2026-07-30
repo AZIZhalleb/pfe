@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import random
+import secrets
 import string
 
 from app.config import settings
@@ -85,7 +85,7 @@ def run_dispatch_actions_on_feedback(
                 continue
             promo_percent = max(1, min(99, int(settings.promo_discount_percent or 10)))
             alphabet = string.ascii_uppercase + string.digits
-            promo_code = "PROMO-" + "".join(random.choice(alphabet) for _ in range(8))
+            promo_code = "PROMO-" + "".join(secrets.choice(alphabet) for _ in range(8))
             detail = send_promo_email_if_configured(feedback, promo_code, promo_percent)
             results.append(
                 WorkflowDispatchActionResult(

@@ -1,0 +1,90 @@
+@startuml Diagramme_Cas_Utilisation_Global
+title Diagramme de cas d'utilisation global\nClient Feedback Automation — Orange Tunisie
+
+left to right direction
+skinparam packageStyle rectangle
+skinparam actorStyle awesome
+skinparam usecase {
+  BackgroundColor #FEFEFE
+  BorderColor #333333
+}
+skinparam actor {
+  BackgroundColor #FFFFFF
+  BorderColor #333333
+}
+skinparam package {
+  BackgroundColor #F7F7F7
+  BorderColor #666666
+}
+
+actor "Opérateur\n(Agent service client)" as Operateur
+actor "Client final" as Client
+
+rectangle "Client Feedback Automation" {
+  usecase "Consulter le tableau de bord" as UC01
+  usecase "Collecter les retours Facebook" as UC02
+  usecase "Surveiller la page / groupe Facebook" as UC03
+  usecase "Importer des réclamations CSV" as UC04
+  usecase "Consulter l'historique des retours" as UC07
+  usecase "Supprimer un / des retours" as UC08
+  usecase "Contacter via Messenger\npour obtenir les coordonnées" as UC_Messenger
+
+  usecase "Catégoriser le retour" as UC11
+  usecase "Évaluer les règles métier" as UC12
+  usecase "Exécuter les notifications" as UC13
+  usecase "Persister les données" as UC14
+}
+
+actor "Facebook" as Facebook
+actor "Moteur NLP\n(OpenAI / Ollama)" as NLP
+actor "Serveur SMTP" as SMTP
+actor "Vonage SMS" as Vonage
+actor "PostgreSQL" as DB
+actor "Scheduler" as Scheduler
+
+Operateur --> UC01
+Operateur --> UC02
+Operateur --> UC04
+Operateur --> UC07
+Operateur --> UC08
+Operateur --> UC_Messenger
+
+Client --> UC04 : source des\nréclamations
+Client <-- UC_Messenger : fournit email / tél.
+Client <-- UC13 : reçoit email / SMS /\nalert call
+
+UC04 ..> UC11 : <<include>>
+UC02 ..> UC11 : <<include>>
+
+UC03 ..> UC02 : <<extend>>
+UC_Messenger ..> UC02 : <<extend>>
+
+UC11 ..> UC12 : <<include>>
+UC12 ..> UC13 : <<include>>
+UC12 ..> UC14 : <<include>>
+UC07 ..> UC14 : <<include>>
+
+UC02 --> Facebook
+UC03 --> Facebook
+UC_Messenger --> Facebook
+Scheduler --> UC03 : déclenche\npériodiquement
+UC11 --> NLP
+UC13 --> SMTP
+UC13 --> Vonage
+UC14 --> DB
+
+note top of UC11
+  Catégorie, urgence, sentiment
+  (mots-clés FR/TN + IA optionnelle)
+end note
+
+note right of UC12
+  Actions possibles :
+  - alert_call
+  - email d'excuse
+  - email promo
+  - SMS
+  - none (revue manuelle)
+end note
+
+@enduml

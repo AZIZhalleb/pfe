@@ -6,14 +6,16 @@ from pathlib import Path
 
 from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from prometheus_fastapi_instrumentator import Instrumentator
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app import models  # noqa: F401 — enregistre les modèles ORM
 from app.config import settings
 from app.database import Base, SessionLocal, engine, get_db, migrate_feedbacks_columns, migrate_sqlite_schema
-from app.routers import collect, feedbacks
+from app.routers import auth, collect, feedbacks
 from app.schemas import FacebookWatchScanIn
+from app.deps_auth import get_current_user
 
 logging.basicConfig(
     level=logging.INFO,
@@ -126,8 +128,26 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-app.include_router(feedbacks.router, prefix="/feedbacks", tags=["feedbacks"])
-app.include_router(collect.router, prefix="/collect", tags=["collect"])
+app.include_router(auth.router, prefix="/auth", tags=["auth"])
+app.include_router(
+    feedbacks.router,
+    prefix="/feedbacks",
+    tags=["feedbacks"],
+    dependencies=[Depends(get_current_user)],
+)
+app.include_router(
+    collect.router,
+    prefix="/collect",
+    tags=["collect"],
+    dependencies=[Depends(get_current_user)],
+)
+
+# Prometheus metrics at GET /metrics (scraped by local Prometheus)
+Instrumentator(
+    should_group_status_codes=True,
+    should_ignore_untemplated=True,
+    excluded_handlers=["/metrics"],
+).instrument(app).expose(app, endpoint="/metrics", include_in_schema=True)
 
 
 def _openai_status() -> dict:

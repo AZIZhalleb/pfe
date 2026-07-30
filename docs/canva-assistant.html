@@ -1,0 +1,733 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Assistant Canva — Restitution 2</title>
+  <style>
+    :root {
+      --orange: #FF7900;
+      --black: #111;
+      --gray: #555;
+      --bg: #f3f3f3;
+      --white: #fff;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: Arial, Helvetica, sans-serif;
+      background: var(--bg);
+      color: var(--black);
+    }
+    header {
+      background: var(--black);
+      color: white;
+      padding: 16px 20px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    header h1 { margin: 0; font-size: 18px; }
+    header .brand { color: var(--orange); font-weight: 800; }
+    .nav {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+    }
+    button {
+      border: 0;
+      background: var(--orange);
+      color: white;
+      padding: 10px 14px;
+      border-radius: 8px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    button.secondary { background: #333; }
+    button:hover { filter: brightness(1.05); }
+    main { max-width: 980px; margin: 0 auto; padding: 20px; }
+    .card {
+      background: white;
+      border-radius: 14px;
+      padding: 20px;
+      box-shadow: 0 8px 24px rgba(0,0,0,.08);
+      margin-bottom: 16px;
+    }
+    .meta { color: var(--gray); font-size: 14px; margin-bottom: 8px; }
+    h2 { margin: 0 0 12px; font-size: 26px; }
+    h3 { margin: 18px 0 8px; font-size: 16px; color: var(--orange); }
+    .layout {
+      background: #FFF4E8;
+      border-left: 5px solid var(--orange);
+      padding: 12px 14px;
+      border-radius: 0 10px 10px 0;
+      white-space: pre-wrap;
+      line-height: 1.45;
+      font-size: 14px;
+    }
+    .block {
+      display: flex;
+      gap: 8px;
+      align-items: flex-start;
+      margin: 10px 0;
+      background: #fafafa;
+      border: 1px solid #eee;
+      border-radius: 10px;
+      padding: 10px;
+    }
+    .block pre {
+      margin: 0;
+      flex: 1;
+      white-space: pre-wrap;
+      font-family: Consolas, monospace;
+      font-size: 14px;
+      line-height: 1.4;
+    }
+    .block button { flex-shrink: 0; padding: 8px 10px; font-size: 12px; }
+    .toast {
+      position: fixed;
+      bottom: 20px;
+      right: 20px;
+      background: #111;
+      color: white;
+      padding: 10px 14px;
+      border-radius: 8px;
+      display: none;
+      z-index: 50;
+    }
+    /* Table preview for screenshot */
+    .preview {
+      background: white;
+      border: 2px dashed #ddd;
+      border-radius: 12px;
+      padding: 24px;
+      margin-top: 12px;
+    }
+    .preview .title {
+      font-size: 28px;
+      font-weight: 800;
+      margin-bottom: 16px;
+    }
+    table.orange-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 16px;
+    }
+    table.orange-table th {
+      background: #000;
+      color: #fff;
+      text-align: left;
+      padding: 14px 16px;
+    }
+    table.orange-table th:first-child { background: var(--orange); width: 34%; }
+    table.orange-table td {
+      border: 1px solid #e5e5e5;
+      padding: 14px 16px;
+      vertical-align: top;
+    }
+    table.orange-table tr:nth-child(even) td { background: #f7f7f7; }
+    table.orange-table td:first-child { font-weight: 700; }
+    .hint { font-size: 13px; color: var(--gray); margin-top: 10px; }
+    .counter { font-weight: 700; min-width: 70px; text-align: center; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Assistant Canva · <span class="brand">Restitution 2</span></h1>
+    <div class="nav">
+      <button class="secondary" id="prev">← Précédent</button>
+      <div class="counter" id="counter">1 / 1</div>
+      <button id="next">Suivant →</button>
+    </div>
+  </header>
+
+  <main>
+    <div class="card" id="slideCard"></div>
+  </main>
+
+  <div class="toast" id="toast">Copié ✓</div>
+
+  <script>
+    const slides = [
+      {
+        n: 1,
+        title: "Page de garde",
+        layout: "Fond blanc + bande orange à gauche\nLogo Esprit haut gauche + logo Orange haut droite\nGrand rectangle orange au centre\n2 encadrés ovales sous le rectangle",
+        texts: [
+          "Client Feedback Automation",
+          "Automatisation des feedbacks clients — Orange Tunisie",
+          "Élaboré par : Aziz Halleb",
+          "Encadrant à Orange Tunisie : Mr Aymen Tlatli",
+          "Année universitaire : 2025-2026",
+          "Esprit"
+        ]
+      },
+      {
+        n: 2,
+        title: "PLAN",
+        layout: "Titre PLAN en grand\n8 lignes numérotées avec pastille/triangle orange",
+        texts: [
+          "PLAN",
+          "01 - Contexte et sujet du stage",
+          "02 - Problématique",
+          "03 - Étude de l’existant",
+          "04 - Solution proposée",
+          "05 - Méthodologie",
+          "06 - Conception",
+          "07 - Travail réalisé",
+          "08 - Conclusion et perspectives"
+        ]
+      },
+      {
+        n: 3,
+        title: "Intercalaire 01",
+        layout: "Gros numéro 1 + titre\nDécor formes orange\nOption photos à droite",
+        texts: ["1", "Contexte et sujet du stage"]
+      },
+      {
+        n: 4,
+        title: "Orange Tunisie",
+        layout: "Titre + 4 puces",
+        texts: [
+          "Orange Tunisie",
+          "Opérateur télécoms leader en Tunisie",
+          "Offres mobile, fixe, internet et services numériques",
+          "Enjeu fort : qualité de la relation client et réactivité sur les canaux digitaux",
+          "Facebook est un canal majeur de réclamations et d’avis clients"
+        ]
+      },
+      {
+        n: 5,
+        title: "Contexte du projet (TABLEAU)",
+        layout: "Canva → Éléments → Tableau → 6 lignes × 2 colonnes\nEn-tête noir/orange, texte blanc\nOU capture le tableau ci-dessous et colle-le dans Canva",
+        texts: [
+          "Contexte du projet",
+          "Élément",
+          "Description",
+          "Organisme d’accueil",
+          "Orange Tunisie",
+          "Encadrant",
+          "Mr Aymen Tlatli",
+          "Sujet",
+          "Automatisation des feedbacks clients (Facebook, CSV)",
+          "Objectif",
+          "Collecter, analyser et déclencher des actions métier automatiquement",
+          "Périmètre",
+          "MVP full-stack + DevOps (CI/CD, Prometheus, Grafana, SonarQube)"
+        ],
+        table: [
+          ["Élément", "Description"],
+          ["Organisme d’accueil", "Orange Tunisie"],
+          ["Encadrant", "Mr Aymen Tlatli"],
+          ["Sujet", "Automatisation des feedbacks clients (Facebook, CSV)"],
+          ["Objectif", "Collecter, analyser et déclencher des actions métier automatiquement"],
+          ["Périmètre", "MVP full-stack + DevOps (CI/CD, Prometheus, Grafana, SonarQube)"]
+        ]
+      },
+      {
+        n: 6,
+        title: "Intercalaire 02",
+        layout: "Gros numéro 2 + titre (comme slide 3)",
+        texts: ["2", "Problématique"]
+      },
+      {
+        n: 7,
+        title: "Problématique",
+        layout: "Titre + phrase centrale en grand (encadré orange clair) + 4 puces",
+        texts: [
+          "Problématique",
+          "Comment automatiser la collecte, l’analyse et le traitement des feedbacks clients multi-sources afin d’améliorer la réactivité du service client Orange Tunisie ?",
+          "Volume élevé de retours non structurés",
+          "Difficulté à prioriser (urgence / sentiment)",
+          "Processus manuel → délais, erreurs, charge agent",
+          "Besoin de fiabilité : tests, CI/CD, monitoring, qualité"
+        ]
+      },
+      {
+        n: 8,
+        title: "Impact",
+        layout: "3 grandes cartes chiffres",
+        texts: [
+          "Pourquoi c’est critique ?",
+          "3",
+          "sources à unifier : Facebook, veille, CSV",
+          "6",
+          "catégories métier à distinguer",
+          "4",
+          "actions : alert call, email, SMS, promo"
+        ]
+      },
+      {
+        n: 9,
+        title: "Intercalaire 03",
+        layout: "Gros numéro 3 + titre",
+        texts: ["3", "Étude de l’existant"]
+      },
+      {
+        n: 10,
+        title: "Situation actuelle (TABLEAU)",
+        layout: "Tableau 5×2 dans Canva, ou capture le tableau preview",
+        texts: [
+          "Situation actuelle",
+          "Approche",
+          "Limites",
+          "Inbox Facebook / Messenger",
+          "Lent, non scalable, pas de priorisation auto",
+          "CSV / Excel",
+          "Pas d’analyse intelligente ni d’actions auto",
+          "CRM / helpdesk générique",
+          "Peu adapté au flux social + dialecte TN",
+          "Scripts isolés",
+          "Pas d’UI, pas de CI/CD, pas de monitoring"
+        ],
+        table: [
+          ["Approche", "Limites"],
+          ["Inbox Facebook / Messenger", "Lent, non scalable, pas de priorisation auto"],
+          ["CSV / Excel", "Pas d’analyse intelligente ni d’actions auto"],
+          ["CRM / helpdesk générique", "Peu adapté au flux social + dialecte TN"],
+          ["Scripts isolés", "Pas d’UI, pas de CI/CD, pas de monitoring"]
+        ]
+      },
+      {
+        n: 11,
+        title: "Besoin identifié",
+        layout: "6 petites cartes",
+        texts: [
+          "Besoin identifié",
+          "1. Collecte — Multi-sources Facebook + CSV",
+          "2. NLP — FR + indices dialecte tunisien",
+          "3. Règles — Moteur d’actions métier Orange",
+          "4. Notify — Email SMTP + SMS Vonage",
+          "5. Dashboard — Interface opérateurs",
+          "6. DevOps — CI/CD, Prometheus, Grafana, SonarQube"
+        ]
+      },
+      {
+        n: 12,
+        title: "Intercalaire 04",
+        layout: "Gros numéro 4 + titre",
+        texts: ["4", "Solution proposée"]
+      },
+      {
+        n: 13,
+        title: "Vision solution",
+        layout: "5 blocs horizontaux : Collecte → NLP → Règles → Actions → Dashboard",
+        texts: [
+          "Client Feedback Automation",
+          "Collecte",
+          "NLP",
+          "Règles",
+          "Actions",
+          "Dashboard",
+          "MVP web qui automatise le cycle de vie d’un feedback client, de la détection à l’action."
+        ]
+      },
+      {
+        n: 14,
+        title: "Fonctionnalités",
+        layout: "2 colonnes de puces",
+        texts: [
+          "Fonctionnalités principales",
+          "Tableau de bord — stats catégories / urgences / sentiments",
+          "Veille Facebook — posts mentionnant Orange",
+          "Scraping Selenium — commentaires post / Reel",
+          "Import CSV — ingestion en masse",
+          "Assistant NLP — prévisualisation sans sauvegarde",
+          "Historique — consultation et dispatch d’actions",
+          "Notifications — email + SMS",
+          "Observabilité & qualité — Prometheus, Grafana, SonarQube"
+        ]
+      },
+      {
+        n: 15,
+        title: "Stack technique (TABLEAU)",
+        layout: "Tableau 7×2",
+        texts: [
+          "Stack technique",
+          "Couche",
+          "Technologies",
+          "Frontend",
+          "React 19, Vite, nginx",
+          "Backend",
+          "Python 3.12, FastAPI, SQLAlchemy",
+          "Données",
+          "PostgreSQL 16",
+          "NLP / Scraping",
+          "Mots-clés FR-TN, OpenAI / Ollama, Selenium",
+          "DevOps",
+          "Docker Compose, GitHub Actions → Render",
+          "Monitoring / Qualité",
+          "Prometheus, Grafana, SonarQube, pytest"
+        ],
+        table: [
+          ["Couche", "Technologies"],
+          ["Frontend", "React 19, Vite, nginx"],
+          ["Backend", "Python 3.12, FastAPI, SQLAlchemy"],
+          ["Données", "PostgreSQL 16"],
+          ["NLP / Scraping", "Mots-clés FR-TN, OpenAI / Ollama, Selenium"],
+          ["DevOps", "Docker Compose, GitHub Actions → Render"],
+          ["Monitoring / Qualité", "Prometheus, Grafana, SonarQube, pytest"]
+        ]
+      },
+      {
+        n: 16,
+        title: "Intercalaire 05",
+        layout: "Gros numéro 5 + titre",
+        texts: ["5", "Méthodologie"]
+      },
+      {
+        n: 17,
+        title: "Approche itérative",
+        layout: "2 encadrés : Lots de valeur + Pratiques",
+        texts: [
+          "Approche itérative (MVP)",
+          "Lots de valeur",
+          "1. API + données + UI de base",
+          "2. Collecte Facebook / CSV",
+          "3. NLP + règles + notifications",
+          "4. CI/CD GitHub → Render",
+          "5. Prometheus / Grafana / SonarQube",
+          "Pratiques",
+          "~80 tests backend · couverture ≥ 60 %",
+          "Docker pour reproductibilité",
+          "Workflows CI/CD",
+          "Documentation UML (docs/)"
+        ]
+      },
+      {
+        n: 18,
+        title: "Chaîne DevOps",
+        layout: "Schéma simple en texte / flèches",
+        texts: [
+          "Chaîne DevOps",
+          "Code → GitHub → CI (pytest + build) → CD (Render)",
+          "SonarQube (qualité)",
+          "Prometheus ← /metrics ← API → Grafana",
+          "Le projet n’est pas seulement une appli métier : c’est une chaîne complète développement → qualité → déploiement → supervision."
+        ]
+      },
+      {
+        n: 19,
+        title: "Intercalaire 06",
+        layout: "Gros numéro 6 + titre",
+        texts: ["6", "Conception"]
+      },
+      {
+        n: 20,
+        title: "Architecture",
+        layout: "Schéma ou texte d’architecture",
+        texts: [
+          "Architecture de la solution",
+          "Opérateur → Frontend React → API FastAPI",
+          "API → PostgreSQL",
+          "API → NLP (OpenAI / Ollama)",
+          "API → SMTP / Vonage",
+          "Selenium → Facebook (local)"
+        ]
+      },
+      {
+        n: 21,
+        title: "Docker Compose",
+        layout: "6 cartes services",
+        texts: [
+          "Architecture Docker Compose",
+          "frontend :5173",
+          "api :18080 (+ /metrics)",
+          "db :5432 PostgreSQL",
+          "prometheus :9090",
+          "grafana :3000",
+          "sonarqube :9000 (profil optionnel)"
+        ]
+      },
+      {
+        n: 22,
+        title: "Modèle de données",
+        layout: "3 cartes entités",
+        texts: [
+          "Modèle de données",
+          "Feedback — texte, source, catégorie, urgence, sentiment, contacts",
+          "WorkflowLog — alert_call, email, sms, promo, none",
+          "FacebookWatchAlert — alertes veille (~30 j)",
+          "Catégories : paiement, logistique, produit_technique, relation_client, commercial, autre"
+        ]
+      },
+      {
+        n: 23,
+        title: "UML",
+        layout: "Liste + captures PlantUML plus tard",
+        texts: [
+          "Artefacts de conception",
+          "Diagramme de cas d’utilisation global",
+          "Architecture physique",
+          "Diagramme de séquence",
+          "Diagramme de classes"
+        ]
+      },
+      {
+        n: 24,
+        title: "Intercalaire 07",
+        layout: "Gros numéro 7 + titre",
+        texts: ["7", "Travail réalisé"]
+      },
+      {
+        n: 25,
+        title: "Livrables (TABLEAU)",
+        layout: "Tableau 7×2",
+        texts: [
+          "Livrables",
+          "Domaine",
+          "Livrable",
+          "Backend",
+          "API FastAPI (feedbacks, collect, health, metrics)",
+          "Frontend",
+          "Dashboard, veille, scraping, NLP, historique, CSV",
+          "Métier",
+          "Ingestion, catégorisation, règles, notifications",
+          "DevOps",
+          "Docker Compose, CI/CD GitHub → Render",
+          "Observabilité",
+          "Prometheus + Grafana",
+          "Qualité",
+          "pytest + SonarQube"
+        ],
+        table: [
+          ["Domaine", "Livrable"],
+          ["Backend", "API FastAPI (feedbacks, collect, health, metrics)"],
+          ["Frontend", "Dashboard, veille, scraping, NLP, historique, CSV"],
+          ["Métier", "Ingestion, catégorisation, règles, notifications"],
+          ["DevOps", "Docker Compose, CI/CD GitHub → Render"],
+          ["Observabilité", "Prometheus + Grafana"],
+          ["Qualité", "pytest + SonarQube"]
+        ]
+      },
+      {
+        n: 26,
+        title: "Collecte & NLP",
+        layout: "2 colonnes",
+        texts: [
+          "Collecte & analyse intelligente",
+          "Collecte",
+          "Scraping Selenium (commentaires FB)",
+          "Veille page / groupe (mots-clés Orange)",
+          "Import CSV en masse",
+          "Analyse",
+          "Mots-clés FR + dialecte TN",
+          "OpenAI ou Ollama (optionnel)",
+          "Fusion → catégorie / urgence / sentiment"
+        ]
+      },
+      {
+        n: 27,
+        title: "Règles & notifications",
+        layout: "2 colonnes",
+        texts: [
+          "Du feedback à l’action",
+          "Urgence haute → alert_call",
+          "Sentiment négatif → email",
+          "Paiement / négatif+haute → promo",
+          "Logistique / technique → sms",
+          "Email via SMTP",
+          "SMS via Vonage (+216…)",
+          "Mode simulation si pas de credentials"
+        ]
+      },
+      {
+        n: 28,
+        title: "Interface opérateur",
+        layout: "6 modules + place pour captures UI",
+        texts: [
+          "Interface opérateur",
+          "Dashboard",
+          "Veille Facebook",
+          "Scraping Selenium",
+          "Assistant NLP",
+          "Historique",
+          "Import CSV"
+        ]
+      },
+      {
+        n: 29,
+        title: "CI / CD",
+        layout: "2 encadrés CI et CD",
+        texts: [
+          "CI / CD",
+          "CI — GitHub Actions",
+          "Tests backend + couverture ≥ 60 %",
+          "Build frontend",
+          "Build images Docker",
+          "CD — Render",
+          "Blueprint render.yaml",
+          "API + frontend + Postgres",
+          "Deploy hooks optionnels"
+        ]
+      },
+      {
+        n: 30,
+        title: "Prometheus & Grafana",
+        layout: "2 colonnes + place captures Grafana/Prometheus",
+        texts: [
+          "Observabilité — Prometheus & Grafana",
+          "Prometheus : scrape /metrics toutes les 15 s",
+          "Job client-feedback-api",
+          "Instrumentator FastAPI",
+          "Grafana : dashboard Client Feedback API",
+          "Rate, latence p50/p95, statuts, endpoints, target UP",
+          "Local : :18080/metrics · :9090 · :3000"
+        ]
+      },
+      {
+        n: 31,
+        title: "SonarQube",
+        layout: "Puces + place capture Sonar",
+        texts: [
+          "Qualité — SonarQube",
+          "SonarQube Community (profil Docker optionnel)",
+          "Analyse backend/app + frontend/src",
+          "Coverage via coverage.xml",
+          "Scripts sonar-up.ps1 / sonar-scan.ps1",
+          "Dashboard : client-feedback-automation"
+        ]
+      },
+      {
+        n: 32,
+        title: "Scénario démo",
+        layout: "Checklist",
+        texts: [
+          "Scénario de démonstration",
+          "Lancer docker compose up -d --build",
+          "Ouvrir le frontend + créer / importer un feedback",
+          "Montrer catégorisation + action proposée",
+          "Ouvrir Grafana (courbes après quelques appels API)",
+          "(Option) Montrer SonarQube après un scan"
+        ]
+      },
+      {
+        n: 33,
+        title: "Intercalaire 08",
+        layout: "Gros numéro 8 + titre",
+        texts: ["8", "Conclusion et perspectives"]
+      },
+      {
+        n: 34,
+        title: "Conclusion",
+        layout: "4 puces bilan",
+        texts: [
+          "Conclusion",
+          "MVP fonctionnel : collecte → NLP → actions → dashboard",
+          "Socle technique : FastAPI, React, PostgreSQL, Docker",
+          "Chaîne DevOps : CI/CD, Prometheus/Grafana, SonarQube",
+          "Apports : full-stack, NLP appliqué, automatisation, culture DevOps"
+        ]
+      },
+      {
+        n: 35,
+        title: "Perspectives",
+        layout: "Liste perspectives",
+        texts: [
+          "Perspectives",
+          "Brancher l’API officielle Facebook (réduire Selenium)",
+          "Monitoring Grafana en production",
+          "Quality gates SonarQube dans le pipeline CI",
+          "Améliorer le NLP dialecte tunisien",
+          "Authentification / rôles opérateurs",
+          "Alerting Grafana (Slack / email) sur erreurs API"
+        ]
+      },
+      {
+        n: 36,
+        title: "Remerciements",
+        layout: "Slide finale centrée",
+        texts: [
+          "Merci pour votre attention",
+          "Des questions ?",
+          "Aziz Halleb",
+          "Encadrant : Mr Aymen Tlatli — Orange Tunisie",
+          "Esprit — Année universitaire 2025-2026"
+        ]
+      }
+    ];
+
+    let i = 4; // start on slide 5 (index 4) — the table you asked for
+    const card = document.getElementById("slideCard");
+    const toast = document.getElementById("toast");
+    const counter = document.getElementById("counter");
+
+    function copyText(text) {
+      navigator.clipboard.writeText(text).then(() => {
+        toast.style.display = "block";
+        toast.textContent = "Copié ✓";
+        setTimeout(() => (toast.style.display = "none"), 1200);
+      });
+    }
+
+    function render() {
+      const s = slides[i];
+      counter.textContent = s.n + " / " + slides.length;
+
+      let html = `
+        <div class="meta">Slide Canva n° ${s.n}</div>
+        <h2>${s.title}</h2>
+        <h3>Mise en page</h3>
+        <div class="layout">${s.layout}</div>
+        <h3>Textes à copier</h3>
+      `;
+
+      s.texts.forEach((t, idx) => {
+        const safe = t.replace(/"/g, "&quot;");
+        html += `
+          <div class="block">
+            <pre>${t.replace(/</g, "&lt;")}</pre>
+            <button data-copy="${idx}">Copier</button>
+          </div>
+        `;
+      });
+
+      if (s.table) {
+        html += `
+          <h3>Aperçu tableau (capture d’écran → colle dans Canva)</h3>
+          <div class="preview" id="tablePreview">
+            <div class="title">${s.texts[0]}</div>
+            <table class="orange-table">
+              <thead>
+                <tr><th>${s.table[0][0]}</th><th>${s.table[0][1]}</th></tr>
+              </thead>
+              <tbody>
+                ${s.table.slice(1).map(r => `<tr><td>${r[0]}</td><td>${r[1]}</td></tr>`).join("")}
+              </tbody>
+            </table>
+          </div>
+          <p class="hint">Astuce : zoome la page, capture uniquement le tableau, puis <strong>Ctrl+V</strong> dans Canva.</p>
+        `;
+      }
+
+      card.innerHTML = html;
+
+      card.querySelectorAll("button[data-copy]").forEach((btn) => {
+        btn.addEventListener("click", () => copyText(s.texts[Number(btn.dataset.copy)]));
+      });
+    }
+
+    document.getElementById("prev").onclick = () => {
+      i = Math.max(0, i - 1);
+      render();
+    };
+    document.getElementById("next").onclick = () => {
+      i = Math.min(slides.length - 1, i + 1);
+      render();
+    };
+
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "ArrowRight") document.getElementById("next").click();
+      if (e.key === "ArrowLeft") document.getElementById("prev").click();
+    });
+
+    // If URL has #5 etc.
+    const hash = parseInt(location.hash.replace("#", ""), 10);
+    if (Number.isFinite(hash) && hash >= 1 && hash <= slides.length) i = hash - 1;
+
+    render();
+  </script>
+</body>
+</html>

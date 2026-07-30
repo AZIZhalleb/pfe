@@ -1,6 +1,61 @@
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+
+
+class UserRegister(BaseModel):
+    email: EmailStr
+    password: str = Field(..., min_length=6, max_length=128)
+    full_name: str = Field(..., min_length=2, max_length=255)
+    matricule: str = Field(..., min_length=2, max_length=64, description="Matricule Orange")
+
+    @field_validator("full_name", "matricule", mode="before")
+    @classmethod
+    def strip_text(cls, v: object) -> object:
+        if isinstance(v, str):
+            return v.strip()
+        return v
+
+
+class UserLogin(BaseModel):
+    email: EmailStr
+    password: str = Field(..., min_length=1, max_length=128)
+
+
+class UserRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    email: str
+    full_name: str
+    matricule: str
+    role: str
+    created_at: datetime
+
+
+class TokenOut(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
+    user: UserRead
+
+
+class PasswordReset(BaseModel):
+    """Réinitialisation : email + matricule pour vérifier l’identité."""
+
+    email: EmailStr
+    matricule: str = Field(..., min_length=2, max_length=64)
+    new_password: str = Field(..., min_length=6, max_length=128)
+
+    @field_validator("matricule", mode="before")
+    @classmethod
+    def strip_matricule(cls, v: object) -> object:
+        if isinstance(v, str):
+            return v.strip()
+        return v
+
+
+class PasswordResetOut(BaseModel):
+    message: str
 
 
 class FeedbackCreate(BaseModel):
@@ -171,6 +226,11 @@ class CsvImportSummary(BaseModel):
     errors: list[str] = Field(default_factory=list)
 
 
+class DayCount(BaseModel):
+    date: str
+    count: int = 0
+
+
 class StatsSummary(BaseModel):
     total: int
     high_urgency: int = 0
@@ -180,6 +240,7 @@ class StatsSummary(BaseModel):
     by_urgency: dict[str, int] = Field(default_factory=dict)
     by_sentiment: dict[str, int] = Field(default_factory=dict)
     by_source: dict[str, int] = Field(default_factory=dict)
+    by_day: list[DayCount] = Field(default_factory=list)
 
 
 class BotPreviewIn(BaseModel):

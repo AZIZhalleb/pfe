@@ -60,6 +60,21 @@ Then open:
 - Frontend: http://127.0.0.1:5173
 - API docs: http://127.0.0.1:18080/docs
 - API health: http://127.0.0.1:18080/health
+- API metrics: http://127.0.0.1:18080/metrics
+- Prometheus: http://127.0.0.1:9090
+- Grafana: http://127.0.0.1:3000 (login `admin` / `admin`) — dashboard **Client Feedback API**
+
+### Observability (Prometheus + Grafana)
+
+Local Compose scrapes the API `/metrics` endpoint every 15s.
+
+1. `docker compose up -d --build`
+2. Call the API a few times (UI or `/docs`)
+3. Open Grafana → **Dashboards** → **Client Feedback API**
+
+Prometheus targets: http://127.0.0.1:9090/targets (job `client-feedback-api` should be **UP**).
+
+This stack is for local demos; production on Render stays unchanged.
 
 Stop everything:
 
@@ -68,6 +83,33 @@ docker compose down
 ```
 
 Note: Facebook Selenium scraping still needs Chrome on your Windows host (`backend\start-api.ps1`). The API container is for the REST API + Postgres + UI demo.
+
+## Code quality (SonarQube)
+
+SonarQube is optional and uses a Compose **profile** (not started by default — it is heavy).
+
+```powershell
+.\scripts\sonar-up.ps1
+```
+
+Then:
+
+1. Open http://127.0.0.1:9000 → login `admin` / `admin` → set a new password  
+2. **My Account → Security → Generate Tokens** → create a token  
+3. In PowerShell:
+
+```powershell
+$env:SONAR_TOKEN = "squ_your_token_here"
+.\scripts\sonar-scan.ps1
+```
+
+Dashboard: http://127.0.0.1:9000/dashboard?id=client-feedback-automation
+
+Stop Sonar only:
+
+```powershell
+docker compose --profile sonar stop sonarqube sonarqube-db
+```
 
 ## PostgreSQL only (local API on Windows)
 

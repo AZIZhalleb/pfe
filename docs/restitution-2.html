@@ -1,0 +1,1080 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Restitution 2 — Client Feedback Automation</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@500;600;700;800&family=Source+Sans+3:wght@400;600;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --orange: #FF7900;
+      --orange-dark: #E56A00;
+      --black: #000000;
+      --gray: #595959;
+      --gray-light: #F5F5F5;
+      --white: #FFFFFF;
+      --border: #E8E8E8;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    html, body {
+      height: 100%;
+      background: #1a1a1a;
+      font-family: "Source Sans 3", Helvetica, Arial, sans-serif;
+      color: var(--black);
+      overflow: hidden;
+    }
+
+    .deck {
+      width: 100vw;
+      height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      position: relative;
+    }
+
+    .slide {
+      display: none;
+      width: min(1280px, 96vw);
+      height: min(720px, 90vh);
+      background: var(--white);
+      border-radius: 10px;
+      box-shadow: 0 20px 60px rgba(0,0,0,.45);
+      position: relative;
+      overflow: hidden;
+      padding: 48px 56px;
+    }
+
+    .slide.active { display: flex; flex-direction: column; }
+
+    .slide::before {
+      content: "";
+      position: absolute;
+      left: 0; top: 0; bottom: 0;
+      width: 10px;
+      background: linear-gradient(180deg, var(--orange), #ffb347 45%, #9b2d8a);
+    }
+
+    .slide.section::before,
+    .slide.cover::before,
+    .slide.thanks::before { width: 14px; }
+
+    .brand-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 28px;
+      font-weight: 700;
+      letter-spacing: .02em;
+    }
+
+    .brand-esprit {
+      font-family: Montserrat, sans-serif;
+      font-size: 14px;
+      color: var(--gray);
+    }
+    .brand-esprit strong { color: var(--black); font-size: 16px; }
+
+    .brand-orange {
+      font-family: Montserrat, sans-serif;
+      font-weight: 800;
+      font-size: 22px;
+      color: var(--orange);
+      letter-spacing: -.02em;
+    }
+
+    h1, h2, h3 {
+      font-family: Montserrat, sans-serif;
+      line-height: 1.15;
+    }
+
+    h1 { font-size: 42px; font-weight: 800; }
+    h2 { font-size: 34px; font-weight: 800; margin-bottom: 24px; }
+    h3 { font-size: 22px; font-weight: 700; margin-bottom: 12px; color: var(--orange); }
+
+    p, li { font-size: 20px; line-height: 1.45; color: var(--gray); }
+    ul { padding-left: 22px; }
+    li { margin: 10px 0; }
+    li strong { color: var(--black); }
+
+    .footer {
+      margin-top: auto;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding-top: 18px;
+      border-top: 1px solid var(--border);
+      font-size: 13px;
+      color: var(--gray);
+      font-weight: 600;
+    }
+    .footer .o { color: var(--orange); font-weight: 800; }
+
+    /* Cover */
+    .cover {
+      justify-content: center;
+      text-align: center;
+      padding: 56px 72px;
+    }
+    .cover .pill {
+      display: inline-block;
+      background: var(--orange);
+      color: white;
+      border-radius: 14px;
+      padding: 28px 40px;
+      margin: 24px 0 36px;
+      max-width: 920px;
+    }
+    .cover .pill h1 { color: white; font-size: 40px; }
+    .cover .pill p { color: rgba(255,255,255,.95); font-size: 20px; margin-top: 10px; font-weight: 600; }
+    .meta-boxes {
+      display: flex;
+      gap: 18px;
+      justify-content: center;
+      flex-wrap: wrap;
+    }
+    .meta-box {
+      border: 2px solid var(--orange);
+      border-radius: 999px;
+      padding: 12px 22px;
+      font-size: 16px;
+      color: var(--black);
+      font-weight: 600;
+      background: white;
+    }
+    .year {
+      margin-top: 28px;
+      font-weight: 700;
+      color: var(--gray);
+    }
+
+    /* Plan */
+    .plan-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 14px 40px;
+      margin-top: 8px;
+    }
+    .plan-item {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      padding: 14px 16px;
+      border-radius: 12px;
+      background: var(--gray-light);
+    }
+    .plan-num {
+      width: 42px; height: 42px;
+      border-radius: 10px;
+      background: var(--orange);
+      color: white;
+      display: grid;
+      place-items: center;
+      font-family: Montserrat, sans-serif;
+      font-weight: 800;
+      font-size: 15px;
+      flex-shrink: 0;
+    }
+    .plan-item span {
+      font-size: 18px;
+      font-weight: 700;
+      color: var(--black);
+    }
+
+    /* Section divider */
+    .section {
+      background: linear-gradient(135deg, #111 0%, #222 55%, #3a1a00 100%);
+      color: white;
+      justify-content: center;
+      padding-left: 80px;
+    }
+    .section::after {
+      content: "";
+      position: absolute;
+      right: -80px; top: -80px;
+      width: 360px; height: 360px;
+      border: 28px solid var(--orange);
+      border-radius: 50%;
+      opacity: .35;
+    }
+    .section::before { background: var(--orange); }
+    .section .num {
+      font-family: Montserrat, sans-serif;
+      font-size: 96px;
+      font-weight: 800;
+      color: var(--orange);
+      line-height: 1;
+    }
+    .section h1 { color: white; font-size: 48px; margin-top: 8px; max-width: 820px; }
+    .section .footer {
+      border-top-color: rgba(255,255,255,.15);
+      color: rgba(255,255,255,.7);
+      position: absolute;
+      left: 80px; right: 56px; bottom: 36px;
+    }
+
+    /* Cards / tables */
+    .grid-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 18px;
+    }
+    .grid-3 {
+      display: grid;
+      grid-template-columns: 1fr 1fr 1fr;
+      gap: 14px;
+    }
+    .card {
+      background: var(--gray-light);
+      border-radius: 14px;
+      padding: 18px 20px;
+      border-left: 5px solid var(--orange);
+    }
+    .card h3 { margin-bottom: 8px; font-size: 17px; }
+    .card p, .card li { font-size: 16px; margin: 6px 0; }
+
+    .pipeline {
+      display: flex;
+      gap: 10px;
+      align-items: stretch;
+      margin: 18px 0 10px;
+      flex-wrap: wrap;
+    }
+    .pipe {
+      flex: 1;
+      min-width: 140px;
+      background: var(--black);
+      color: white;
+      border-radius: 12px;
+      padding: 18px 14px;
+      text-align: center;
+      font-family: Montserrat, sans-serif;
+      font-weight: 700;
+      font-size: 15px;
+      position: relative;
+    }
+    .pipe:nth-child(odd) { background: var(--orange); }
+    .arrow {
+      align-self: center;
+      color: var(--orange);
+      font-size: 28px;
+      font-weight: 800;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-top: 8px;
+      font-size: 16px;
+    }
+    th, td {
+      border: 1px solid var(--border);
+      padding: 12px 14px;
+      text-align: left;
+      vertical-align: top;
+    }
+    th {
+      background: var(--black);
+      color: white;
+      font-family: Montserrat, sans-serif;
+      font-size: 14px;
+    }
+    tr:nth-child(even) td { background: var(--gray-light); }
+    td { color: var(--gray); }
+    td strong { color: var(--black); }
+
+    .quote {
+      margin: 12px 0 20px;
+      padding: 22px 24px;
+      border-left: 6px solid var(--orange);
+      background: #FFF4E8;
+      border-radius: 0 14px 14px 0;
+      font-size: 22px;
+      font-weight: 700;
+      color: var(--black);
+      line-height: 1.35;
+    }
+
+    .stats {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 16px;
+      margin-top: 10px;
+    }
+    .stat {
+      text-align: center;
+      padding: 24px 12px;
+      border-radius: 16px;
+      background: var(--gray-light);
+      border-top: 5px solid var(--orange);
+    }
+    .stat .n {
+      font-family: Montserrat, sans-serif;
+      font-size: 48px;
+      font-weight: 800;
+      color: var(--orange);
+      line-height: 1;
+    }
+    .stat .l {
+      margin-top: 10px;
+      font-weight: 700;
+      color: var(--black);
+      font-size: 16px;
+    }
+
+    .codebox {
+      background: #111;
+      color: #f5f5f5;
+      border-radius: 12px;
+      padding: 18px 20px;
+      font-family: ui-monospace, Consolas, monospace;
+      font-size: 15px;
+      line-height: 1.55;
+      white-space: pre-wrap;
+      margin-top: 8px;
+    }
+    .codebox .hi { color: var(--orange); font-weight: 700; }
+
+    .thanks {
+      justify-content: center;
+      align-items: center;
+      text-align: center;
+      background: linear-gradient(160deg, #111, #2a1400);
+      color: white;
+    }
+    .thanks h1 { color: white; font-size: 52px; }
+    .thanks p { color: rgba(255,255,255,.85); font-size: 22px; margin-top: 14px; }
+    .thanks .q {
+      margin-top: 28px;
+      display: inline-block;
+      background: var(--orange);
+      color: white;
+      padding: 14px 28px;
+      border-radius: 999px;
+      font-weight: 800;
+      font-family: Montserrat, sans-serif;
+      font-size: 20px;
+    }
+    .thanks .meta { margin-top: 36px; color: rgba(255,255,255,.7); font-size: 16px; line-height: 1.6; }
+
+    .nav {
+      position: fixed;
+      bottom: 18px;
+      left: 50%;
+      transform: translateX(-50%);
+      display: flex;
+      gap: 10px;
+      align-items: center;
+      background: rgba(0,0,0,.75);
+      color: white;
+      padding: 8px 14px;
+      border-radius: 999px;
+      z-index: 20;
+      backdrop-filter: blur(8px);
+      font-size: 14px;
+      font-weight: 600;
+    }
+    .nav button {
+      border: 0;
+      background: var(--orange);
+      color: white;
+      width: 34px; height: 34px;
+      border-radius: 50%;
+      cursor: pointer;
+      font-weight: 800;
+      font-size: 16px;
+    }
+    .nav button:hover { background: var(--orange-dark); }
+    .hint {
+      position: fixed;
+      top: 14px;
+      right: 18px;
+      color: rgba(255,255,255,.7);
+      font-size: 13px;
+      z-index: 20;
+    }
+
+    .check li { list-style: none; margin-left: -22px; }
+    .check li::before { content: "☐ "; color: var(--orange); font-weight: 800; }
+
+    @media (max-width: 900px) {
+      .slide { padding: 28px 24px 28px 32px; height: auto; min-height: 70vh; overflow: auto; }
+      h1 { font-size: 28px; }
+      h2 { font-size: 24px; }
+      p, li { font-size: 16px; }
+      .plan-grid, .grid-2, .grid-3, .stats { grid-template-columns: 1fr; }
+      .cover .pill h1 { font-size: 26px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="hint">← → ou espace pour naviguer · F pour plein écran</div>
+  <div class="deck" id="deck">
+
+    <!-- 1 COVER -->
+    <section class="slide cover active" data-title="Garde">
+      <div class="brand-row" style="width:100%; margin-bottom:8px;">
+        <div class="brand-esprit"><strong>ESPRIT</strong> · Se former autrement</div>
+        <div class="brand-orange">orange</div>
+      </div>
+      <div class="pill">
+        <h1>Client Feedback Automation</h1>
+        <p>Automatisation des feedbacks clients — Orange Tunisie</p>
+      </div>
+      <div class="meta-boxes">
+        <div class="meta-box">Élaboré par : Aziz Halleb</div>
+        <div class="meta-box">Encadrant : Mr Aymen Tlatli</div>
+      </div>
+      <div class="year">Année universitaire : 2025-2026</div>
+    </section>
+
+    <!-- 2 PLAN -->
+    <section class="slide" data-title="Plan">
+      <div class="brand-row">
+        <div class="brand-esprit">Restitution 2</div>
+        <div class="brand-orange">orange</div>
+      </div>
+      <h2>PLAN</h2>
+      <div class="plan-grid">
+        <div class="plan-item"><div class="plan-num">01</div><span>Contexte et sujet du stage</span></div>
+        <div class="plan-item"><div class="plan-num">02</div><span>Problématique</span></div>
+        <div class="plan-item"><div class="plan-num">03</div><span>Étude de l’existant</span></div>
+        <div class="plan-item"><div class="plan-num">04</div><span>Solution proposée</span></div>
+        <div class="plan-item"><div class="plan-num">05</div><span>Méthodologie</span></div>
+        <div class="plan-item"><div class="plan-num">06</div><span>Conception</span></div>
+        <div class="plan-item"><div class="plan-num">07</div><span>Travail réalisé</span></div>
+        <div class="plan-item"><div class="plan-num">08</div><span>Conclusion et perspectives</span></div>
+      </div>
+      <div class="footer"><span class="o">orange</span><span>2</span></div>
+    </section>
+
+    <!-- 3 SECTION 1 -->
+    <section class="slide section" data-title="S1">
+      <div class="num">01</div>
+      <h1>Contexte et sujet du stage</h1>
+      <div class="footer"><span class="o">orange</span><span>3</span></div>
+    </section>
+
+    <!-- 4 ENTREPRISE -->
+    <section class="slide" data-title="Entreprise">
+      <div class="brand-row">
+        <div class="brand-esprit">01 — Contexte</div>
+        <div class="brand-orange">orange</div>
+      </div>
+      <h2>Orange Tunisie</h2>
+      <ul>
+        <li>Opérateur télécoms <strong>leader en Tunisie</strong></li>
+        <li>Offres mobile, fixe, internet et services numériques</li>
+        <li>Enjeu fort : <strong>qualité de la relation client</strong> et réactivité digitale</li>
+        <li>Facebook = canal majeur de réclamations et d’avis clients</li>
+      </ul>
+      <div class="footer"><span class="o">orange</span><span>4</span></div>
+    </section>
+
+    <!-- 5 CONTEXTE PROJET -->
+    <section class="slide" data-title="Contexte projet">
+      <div class="brand-row">
+        <div class="brand-esprit">01 — Contexte</div>
+        <div class="brand-orange">orange</div>
+      </div>
+      <h2>Contexte du projet</h2>
+      <div class="grid-2">
+        <div class="card">
+          <h3>Situation</h3>
+          <ul>
+            <li>Retours clients sur <strong>Facebook</strong> et via <strong>CSV</strong></li>
+            <li>Traitement encore largement <strong>manuel</strong></li>
+            <li>Besoin d’un <strong>MVP</strong> opérationnel</li>
+          </ul>
+        </div>
+        <div class="card">
+          <h3>Sujet du stage</h3>
+          <p>Concevoir et développer une plateforme d’<strong>automatisation des feedbacks clients</strong> pour Orange Tunisie, avec une approche <strong>produit + DevOps</strong>.</p>
+        </div>
+      </div>
+      <div class="footer"><span class="o">orange</span><span>5</span></div>
+    </section>
+
+    <!-- 6 SECTION 2 -->
+    <section class="slide section" data-title="S2">
+      <div class="num">02</div>
+      <h1>Problématique</h1>
+      <div class="footer"><span class="o">orange</span><span>6</span></div>
+    </section>
+
+    <!-- 7 PROBLEMATIQUE -->
+    <section class="slide" data-title="Problématique">
+      <div class="brand-row">
+        <div class="brand-esprit">02 — Problématique</div>
+        <div class="brand-orange">orange</div>
+      </div>
+      <h2>Problématique</h2>
+      <div class="quote">Comment automatiser la collecte, l’analyse et le traitement des feedbacks clients multi-sources afin d’améliorer la réactivité du service client Orange Tunisie ?</div>
+      <ul>
+        <li>Volume élevé de retours <strong>non structurés</strong></li>
+        <li>Difficulté à <strong>prioriser</strong> (urgence / sentiment)</li>
+        <li>Processus manuel → délais, erreurs, charge agent</li>
+        <li>Besoin de fiabilité : tests, CI/CD, monitoring, qualité</li>
+      </ul>
+      <div class="footer"><span class="o">orange</span><span>7</span></div>
+    </section>
+
+    <!-- 8 IMPACT -->
+    <section class="slide" data-title="Impact">
+      <div class="brand-row">
+        <div class="brand-esprit">02 — Problématique</div>
+        <div class="brand-orange">orange</div>
+      </div>
+      <h2>Pourquoi c’est critique ?</h2>
+      <div class="stats">
+        <div class="stat"><div class="n">3</div><div class="l">sources à unifier<br/>FB · veille · CSV</div></div>
+        <div class="stat"><div class="n">6</div><div class="l">catégories métier<br/>à distinguer</div></div>
+        <div class="stat"><div class="n">4</div><div class="l">actions automatiques<br/>appel · email · SMS · promo</div></div>
+      </div>
+      <div class="footer"><span class="o">orange</span><span>8</span></div>
+    </section>
+
+    <!-- 9 SECTION 3 -->
+    <section class="slide section" data-title="S3">
+      <div class="num">03</div>
+      <h1>Étude de l’existant</h1>
+      <div class="footer"><span class="o">orange</span><span>9</span></div>
+    </section>
+
+    <!-- 10 EXISTANT -->
+    <section class="slide" data-title="Existant">
+      <div class="brand-row">
+        <div class="brand-esprit">03 — Existant</div>
+        <div class="brand-orange">orange</div>
+      </div>
+      <h2>Situation actuelle</h2>
+      <table>
+        <thead>
+          <tr><th>Approche</th><th>Limites</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><strong>Inbox Facebook / Messenger</strong></td><td>Lent, non scalable, pas de priorisation auto</td></tr>
+          <tr><td><strong>CSV / Excel</strong></td><td>Pas d’analyse intelligente ni d’actions auto</td></tr>
+          <tr><td><strong>CRM / helpdesk générique</strong></td><td>Peu adapté au flux social + dialecte TN</td></tr>
+          <tr><td><strong>Scripts isolés</strong></td><td>Pas d’UI, pas de CI/CD, pas de monitoring</td></tr>
+        </tbody>
+      </table>
+      <div class="footer"><span class="o">orange</span><span>10</span></div>
+    </section>
+
+    <!-- 11 BESOIN -->
+    <section class="slide" data-title="Besoin">
+      <div class="brand-row">
+        <div class="brand-esprit">03 — Existant</div>
+        <div class="brand-orange">orange</div>
+      </div>
+      <h2>Besoin identifié</h2>
+      <div class="grid-3">
+        <div class="card"><h3>1. Collecte</h3><p>Multi-sources Facebook + CSV</p></div>
+        <div class="card"><h3>2. NLP</h3><p>FR + indices dialecte tunisien</p></div>
+        <div class="card"><h3>3. Règles</h3><p>Moteur d’actions métier Orange</p></div>
+        <div class="card"><h3>4. Notify</h3><p>Email SMTP + SMS Vonage</p></div>
+        <div class="card"><h3>5. Dashboard</h3><p>Interface opérateurs</p></div>
+        <div class="card"><h3>6. DevOps</h3><p>CI/CD, Prometheus, Grafana, SonarQube</p></div>
+      </div>
+      <div class="footer"><span class="o">orange</span><span>11</span></div>
+    </section>
+
+    <!-- 12 SECTION 4 -->
+    <section class="slide section" data-title="S4">
+      <div class="num">04</div>
+      <h1>Solution proposée</h1>
+      <div class="footer"><span class="o">orange</span><span>12</span></div>
+    </section>
+
+    <!-- 13 VISION -->
+    <section class="slide" data-title="Vision">
+      <div class="brand-row">
+        <div class="brand-esprit">04 — Solution</div>
+        <div class="brand-orange">orange</div>
+      </div>
+      <h2>Client Feedback Automation</h2>
+      <p style="margin-bottom:8px;font-weight:700;color:#000;">Pipeline métier</p>
+      <div class="pipeline">
+        <div class="pipe">Collecte</div>
+        <div class="pipe">NLP</div>
+        <div class="pipe">Règles</div>
+        <div class="pipe">Actions</div>
+        <div class="pipe">Dashboard</div>
+      </div>
+      <p style="margin-top:18px;">MVP web qui automatise le cycle de vie d’un feedback client, <strong>de la détection à l’action</strong>.</p>
+      <div class="footer"><span class="o">orange</span><span>13</span></div>
+    </section>
+
+    <!-- 14 FEATURES -->
+    <section class="slide" data-title="Features">
+      <div class="brand-row">
+        <div class="brand-esprit">04 — Solution</div>
+        <div class="brand-orange">orange</div>
+      </div>
+      <h2>Fonctionnalités principales</h2>
+      <div class="grid-2">
+        <ul>
+          <li><strong>Tableau de bord</strong> — stats catégories / urgences / sentiments</li>
+          <li><strong>Veille Facebook</strong> — posts mentionnant Orange</li>
+          <li><strong>Scraping Selenium</strong> — commentaires post / Reel</li>
+          <li><strong>Import CSV</strong> — ingestion en masse</li>
+        </ul>
+        <ul>
+          <li><strong>Assistant NLP</strong> — prévisualisation sans sauvegarde</li>
+          <li><strong>Historique</strong> — consultation et dispatch d’actions</li>
+          <li><strong>Notifications</strong> — email + SMS</li>
+          <li><strong>Observabilité & qualité</strong> — Prometheus, Grafana, SonarQube</li>
+        </ul>
+      </div>
+      <div class="footer"><span class="o">orange</span><span>14</span></div>
+    </section>
+
+    <!-- 15 STACK -->
+    <section class="slide" data-title="Stack">
+      <div class="brand-row">
+        <div class="brand-esprit">04 — Solution</div>
+        <div class="brand-orange">orange</div>
+      </div>
+      <h2>Stack technique</h2>
+      <table>
+        <thead><tr><th>Couche</th><th>Technologies</th></tr></thead>
+        <tbody>
+          <tr><td><strong>Frontend</strong></td><td>React 19, Vite, nginx</td></tr>
+          <tr><td><strong>Backend</strong></td><td>Python 3.12, FastAPI, SQLAlchemy</td></tr>
+          <tr><td><strong>Données</strong></td><td>PostgreSQL 16</td></tr>
+          <tr><td><strong>NLP / Scraping</strong></td><td>Mots-clés FR-TN, OpenAI / Ollama, Selenium</td></tr>
+          <tr><td><strong>DevOps</strong></td><td>Docker Compose, GitHub Actions → Render</td></tr>
+          <tr><td><strong>Monitoring / Qualité</strong></td><td>Prometheus, Grafana, SonarQube, pytest</td></tr>
+        </tbody>
+      </table>
+      <div class="footer"><span class="o">orange</span><span>15</span></div>
+    </section>
+
+    <!-- 16 SECTION 5 -->
+    <section class="slide section" data-title="S5">
+      <div class="num">05</div>
+      <h1>Méthodologie</h1>
+      <div class="footer"><span class="o">orange</span><span>16</span></div>
+    </section>
+
+    <!-- 17 METHOD -->
+    <section class="slide" data-title="Méthode">
+      <div class="brand-row">
+        <div class="brand-esprit">05 — Méthodologie</div>
+        <div class="brand-orange">orange</div>
+      </div>
+      <h2>Approche itérative (MVP)</h2>
+      <div class="grid-2">
+        <div class="card">
+          <h3>Lots de valeur</h3>
+          <ol style="padding-left:18px;color:#595959;">
+            <li style="margin:8px 0;">API + données + UI de base</li>
+            <li style="margin:8px 0;">Collecte Facebook / CSV</li>
+            <li style="margin:8px 0;">NLP + règles + notifications</li>
+            <li style="margin:8px 0;">CI/CD GitHub → Render</li>
+            <li style="margin:8px 0;">Prometheus / Grafana / SonarQube</li>
+          </ol>
+        </div>
+        <div class="card">
+          <h3>Pratiques</h3>
+          <ul>
+            <li>~80 tests backend · couverture ≥ 60 %</li>
+            <li>Docker pour reproductibilité</li>
+            <li>Workflows CI/CD</li>
+            <li>Documentation UML (`docs/`)</li>
+          </ul>
+        </div>
+      </div>
+      <div class="footer"><span class="o">orange</span><span>17</span></div>
+    </section>
+
+    <!-- 18 DEVOPS CYCLE -->
+    <section class="slide" data-title="DevOps">
+      <div class="brand-row">
+        <div class="brand-esprit">05 — Méthodologie</div>
+        <div class="brand-orange">orange</div>
+      </div>
+      <h2>Chaîne DevOps</h2>
+      <div class="codebox"><span class="hi">Code</span> → GitHub → <span class="hi">CI</span> (pytest + build) → <span class="hi">CD</span> (Render)
+        ↓
+   SonarQube (qualité)
+        ↓
+Prometheus ← /metrics ← API  →  Grafana</div>
+      <p style="margin-top:16px;">Le projet n’est pas seulement une appli métier : c’est une <strong>chaîne complète</strong> développement → qualité → déploiement → supervision.</p>
+      <div class="footer"><span class="o">orange</span><span>18</span></div>
+    </section>
+
+    <!-- 19 SECTION 6 -->
+    <section class="slide section" data-title="S6">
+      <div class="num">06</div>
+      <h1>Conception</h1>
+      <div class="footer"><span class="o">orange</span><span>19</span></div>
+    </section>
+
+    <!-- 20 ARCHI -->
+    <section class="slide" data-title="Architecture">
+      <div class="brand-row">
+        <div class="brand-esprit">06 — Conception</div>
+        <div class="brand-orange">orange</div>
+      </div>
+      <h2>Architecture de la solution</h2>
+      <div class="codebox">[ Opérateur ]
+     │
+     ▼
+[ Frontend React ] ──HTTP──► [ API FastAPI ]
+                                 │
+                   ┌─────────────┼─────────────┐
+                   ▼             ▼             ▼
+             [ PostgreSQL ]  [ NLP IA ]   [ SMTP / Vonage ]
+                   ▲
+             [ Selenium → Facebook ]  (local)</div>
+      <div class="footer"><span class="o">orange</span><span>20</span></div>
+    </section>
+
+    <!-- 21 COMPOSE -->
+    <section class="slide" data-title="Compose">
+      <div class="brand-row">
+        <div class="brand-esprit">06 — Conception</div>
+        <div class="brand-orange">orange</div>
+      </div>
+      <h2>Architecture Docker Compose</h2>
+      <div class="grid-3">
+        <div class="card"><h3>frontend</h3><p>:5173 — React / nginx</p></div>
+        <div class="card"><h3>api</h3><p>:18080 — FastAPI + /metrics</p></div>
+        <div class="card"><h3>db</h3><p>:5432 — PostgreSQL 16</p></div>
+        <div class="card"><h3>prometheus</h3><p>:9090 — scrape 15s</p></div>
+        <div class="card"><h3>grafana</h3><p>:3000 — dashboards</p></div>
+        <div class="card"><h3>sonarqube</h3><p>:9000 — profil optionnel</p></div>
+      </div>
+      <p style="margin-top:14px;"><strong>Cloud Render :</strong> API + Frontend + Postgres · Selenium réservé au local</p>
+      <div class="footer"><span class="o">orange</span><span>21</span></div>
+    </section>
+
+    <!-- 22 DATA -->
+    <section class="slide" data-title="Données">
+      <div class="brand-row">
+        <div class="brand-esprit">06 — Conception</div>
+        <div class="brand-orange">orange</div>
+      </div>
+      <h2>Modèle de données</h2>
+      <div class="grid-3">
+        <div class="card"><h3>Feedback</h3><p>texte, source, catégorie, urgence, sentiment, contacts</p></div>
+        <div class="card"><h3>WorkflowLog</h3><p>alert_call, email, sms, promo, none</p></div>
+        <div class="card"><h3>FacebookWatchAlert</h3><p>alertes veille · rétention ~30 j</p></div>
+      </div>
+      <p style="margin-top:16px;"><strong>Catégories :</strong> paiement · logistique · produit_technique · relation_client · commercial · autre</p>
+      <div class="footer"><span class="o">orange</span><span>22</span></div>
+    </section>
+
+    <!-- 23 UML -->
+    <section class="slide" data-title="UML">
+      <div class="brand-row">
+        <div class="brand-esprit">06 — Conception</div>
+        <div class="brand-orange">orange</div>
+      </div>
+      <h2>Artefacts de conception</h2>
+      <ul>
+        <li>Diagramme de <strong>cas d’utilisation</strong> global</li>
+        <li><strong>Architecture physique</strong></li>
+        <li>Diagramme de <strong>séquence</strong> (scrape → NLP → règles → DB)</li>
+        <li>Diagramme de <strong>classes</strong></li>
+      </ul>
+      <p style="margin-top:16px;">Sources : dossier <strong>docs/*.puml</strong> du dépôt</p>
+      <div class="footer"><span class="o">orange</span><span>23</span></div>
+    </section>
+
+    <!-- 24 SECTION 7 -->
+    <section class="slide section" data-title="S7">
+      <div class="num">07</div>
+      <h1>Travail réalisé</h1>
+      <div class="footer"><span class="o">orange</span><span>24</span></div>
+    </section>
+
+    <!-- 25 LIVRABLES -->
+    <section class="slide" data-title="Livrables">
+      <div class="brand-row">
+        <div class="brand-esprit">07 — Travail réalisé</div>
+        <div class="brand-orange">orange</div>
+      </div>
+      <h2>Livrables</h2>
+      <table>
+        <thead><tr><th>Domaine</th><th>Livrable</th></tr></thead>
+        <tbody>
+          <tr><td><strong>Backend</strong></td><td>API FastAPI (feedbacks, collect, health, metrics)</td></tr>
+          <tr><td><strong>Frontend</strong></td><td>Dashboard, veille, scraping, NLP, historique, CSV</td></tr>
+          <tr><td><strong>Métier</strong></td><td>Ingestion, catégorisation, règles, notifications</td></tr>
+          <tr><td><strong>DevOps</strong></td><td>Docker Compose, CI/CD GitHub → Render</td></tr>
+          <tr><td><strong>Observabilité</strong></td><td>Prometheus + Grafana</td></tr>
+          <tr><td><strong>Qualité</strong></td><td>pytest + SonarQube</td></tr>
+        </tbody>
+      </table>
+      <div class="footer"><span class="o">orange</span><span>25</span></div>
+    </section>
+
+    <!-- 26 NLP -->
+    <section class="slide" data-title="Collecte NLP">
+      <div class="brand-row">
+        <div class="brand-esprit">07 — Travail réalisé</div>
+        <div class="brand-orange">orange</div>
+      </div>
+      <h2>Collecte & analyse intelligente</h2>
+      <div class="grid-2">
+        <div class="card">
+          <h3>Collecte</h3>
+          <ul>
+            <li>Scraping Selenium (commentaires FB)</li>
+            <li>Veille page / groupe (mots-clés Orange)</li>
+            <li>Import CSV en masse</li>
+          </ul>
+        </div>
+        <div class="card">
+          <h3>Analyse</h3>
+          <ul>
+            <li>Mots-clés FR + dialecte TN</li>
+            <li>OpenAI ou Ollama (optionnel)</li>
+            <li>Fusion → catégorie / urgence / sentiment</li>
+          </ul>
+        </div>
+      </div>
+      <div class="footer"><span class="o">orange</span><span>26</span></div>
+    </section>
+
+    <!-- 27 RULES -->
+    <section class="slide" data-title="Règles">
+      <div class="brand-row">
+        <div class="brand-esprit">07 — Travail réalisé</div>
+        <div class="brand-orange">orange</div>
+      </div>
+      <h2>Du feedback à l’action</h2>
+      <div class="grid-2">
+        <div class="card">
+          <h3>Règles métier</h3>
+          <ul>
+            <li>Urgence haute → <strong>alert_call</strong></li>
+            <li>Sentiment négatif → <strong>email</strong></li>
+            <li>Paiement / négatif+haute → <strong>promo</strong></li>
+            <li>Logistique / technique → <strong>sms</strong></li>
+          </ul>
+        </div>
+        <div class="card">
+          <h3>Notifications</h3>
+          <ul>
+            <li>Email via SMTP</li>
+            <li>SMS via Vonage (+216…)</li>
+            <li>Mode simulation si pas de credentials</li>
+          </ul>
+        </div>
+      </div>
+      <div class="footer"><span class="o">orange</span><span>27</span></div>
+    </section>
+
+    <!-- 28 UI -->
+    <section class="slide" data-title="UI">
+      <div class="brand-row">
+        <div class="brand-esprit">07 — Travail réalisé</div>
+        <div class="brand-orange">orange</div>
+      </div>
+      <h2>Interface opérateur</h2>
+      <div class="pipeline">
+        <div class="pipe">Dashboard</div>
+        <div class="pipe">Veille FB</div>
+        <div class="pipe">Scraping</div>
+        <div class="pipe">NLP</div>
+        <div class="pipe">Historique</div>
+        <div class="pipe">CSV</div>
+      </div>
+      <p style="margin-top:18px;">Application React dédiée aux agents service client Orange Tunisie.</p>
+      <p style="margin-top:8px;color:#595959;"><em>Astuce démo : insérer ici 1–2 captures d’écran de ton UI.</em></p>
+      <div class="footer"><span class="o">orange</span><span>28</span></div>
+    </section>
+
+    <!-- 29 CICD -->
+    <section class="slide" data-title="CI/CD">
+      <div class="brand-row">
+        <div class="brand-esprit">07 — Travail réalisé</div>
+        <div class="brand-orange">orange</div>
+      </div>
+      <h2>CI / CD</h2>
+      <div class="grid-2">
+        <div class="card">
+          <h3>CI — GitHub Actions</h3>
+          <ul>
+            <li>Tests backend + couverture ≥ 60 %</li>
+            <li>Build frontend</li>
+            <li>Build images Docker</li>
+          </ul>
+        </div>
+        <div class="card">
+          <h3>CD — Render</h3>
+          <ul>
+            <li>Blueprint <strong>render.yaml</strong></li>
+            <li>API + frontend + Postgres</li>
+            <li>Deploy hooks optionnels</li>
+          </ul>
+        </div>
+      </div>
+      <div class="footer"><span class="o">orange</span><span>29</span></div>
+    </section>
+
+    <!-- 30 PROMETHEUS GRAFANA -->
+    <section class="slide" data-title="Monitoring">
+      <div class="brand-row">
+        <div class="brand-esprit">07 — Travail réalisé</div>
+        <div class="brand-orange">orange</div>
+      </div>
+      <h2>Observabilité — Prometheus & Grafana</h2>
+      <div class="grid-2">
+        <div class="card">
+          <h3>Prometheus</h3>
+          <ul>
+            <li>Scrape <strong>/metrics</strong> toutes les 15 s</li>
+            <li>Job <strong>client-feedback-api</strong></li>
+            <li>Instrumentator FastAPI</li>
+          </ul>
+        </div>
+        <div class="card">
+          <h3>Grafana</h3>
+          <ul>
+            <li>Dashboard <strong>Client Feedback API</strong></li>
+            <li>Rate, latence p50/p95, statuts, endpoints</li>
+            <li>Target UP</li>
+          </ul>
+        </div>
+      </div>
+      <p style="margin-top:12px;font-size:16px;">Local : <strong>:18080/metrics</strong> · Prometheus <strong>:9090</strong> · Grafana <strong>:3000</strong></p>
+      <div class="footer"><span class="o">orange</span><span>30</span></div>
+    </section>
+
+    <!-- 31 SONAR -->
+    <section class="slide" data-title="SonarQube">
+      <div class="brand-row">
+        <div class="brand-esprit">07 — Travail réalisé</div>
+        <div class="brand-orange">orange</div>
+      </div>
+      <h2>Qualité — SonarQube</h2>
+      <ul>
+        <li>SonarQube Community via profil Docker optionnel</li>
+        <li>Analyse <strong>backend/app</strong> + <strong>frontend/src</strong></li>
+        <li>Coverage via <strong>coverage.xml</strong> (pytest-cov)</li>
+        <li>Scripts <strong>sonar-up.ps1</strong> / <strong>sonar-scan.ps1</strong></li>
+        <li>Dashboard : <strong>client-feedback-automation</strong></li>
+      </ul>
+      <p style="margin-top:14px;">Objectif : bugs, code smells, couverture, maintenabilité.</p>
+      <div class="footer"><span class="o">orange</span><span>31</span></div>
+    </section>
+
+    <!-- 32 DEMO -->
+    <section class="slide" data-title="Démo">
+      <div class="brand-row">
+        <div class="brand-esprit">07 — Travail réalisé</div>
+        <div class="brand-orange">orange</div>
+      </div>
+      <h2>Scénario de démonstration</h2>
+      <ul class="check">
+        <li>Lancer <strong>docker compose up -d --build</strong></li>
+        <li>Ouvrir le frontend + créer / importer un feedback</li>
+        <li>Montrer catégorisation + action proposée</li>
+        <li>Ouvrir Grafana (courbes après quelques appels API)</li>
+        <li>(Option) Montrer SonarQube après un scan</li>
+      </ul>
+      <div class="footer"><span class="o">orange</span><span>32</span></div>
+    </section>
+
+    <!-- 33 SECTION 8 -->
+    <section class="slide section" data-title="S8">
+      <div class="num">08</div>
+      <h1>Conclusion et perspectives</h1>
+      <div class="footer"><span class="o">orange</span><span>33</span></div>
+    </section>
+
+    <!-- 34 CONCLUSION -->
+    <section class="slide" data-title="Conclusion">
+      <div class="brand-row">
+        <div class="brand-esprit">08 — Conclusion</div>
+        <div class="brand-orange">orange</div>
+      </div>
+      <h2>Conclusion</h2>
+      <ul>
+        <li>MVP fonctionnel : <strong>collecte → NLP → actions → dashboard</strong></li>
+        <li>Socle technique : FastAPI, React, PostgreSQL, Docker</li>
+        <li>Chaîne DevOps : CI/CD, Prometheus/Grafana, SonarQube</li>
+        <li>Apports : full-stack, NLP appliqué, automatisation, culture DevOps</li>
+      </ul>
+      <div class="footer"><span class="o">orange</span><span>34</span></div>
+    </section>
+
+    <!-- 35 PERSPECTIVES -->
+    <section class="slide" data-title="Perspectives">
+      <div class="brand-row">
+        <div class="brand-esprit">08 — Conclusion</div>
+        <div class="brand-orange">orange</div>
+      </div>
+      <h2>Perspectives</h2>
+      <ul>
+        <li>Brancher l’<strong>API officielle Facebook</strong> (réduire Selenium)</li>
+        <li>Monitoring Grafana en <strong>production</strong></li>
+        <li>Quality gates SonarQube dans le <strong>pipeline CI</strong></li>
+        <li>Améliorer le NLP dialecte tunisien</li>
+        <li>Authentification / rôles opérateurs</li>
+        <li>Alerting Grafana (Slack / email) sur erreurs API</li>
+      </ul>
+      <div class="footer"><span class="o">orange</span><span>35</span></div>
+    </section>
+
+    <!-- 36 THANKS -->
+    <section class="slide thanks" data-title="Merci">
+      <h1>Merci pour votre attention</h1>
+      <div class="q">Des questions ?</div>
+      <div class="meta">
+        Aziz Halleb<br/>
+        Encadrant : Mr Aymen Tlatli — Orange Tunisie<br/>
+        Esprit — Année universitaire 2025-2026
+      </div>
+    </section>
+  </div>
+
+  <div class="nav">
+    <button type="button" id="prev" aria-label="Précédent">‹</button>
+    <span id="counter">1 / 36</span>
+    <button type="button" id="next" aria-label="Suivant">›</button>
+  </div>
+
+  <script>
+    const slides = [...document.querySelectorAll(".slide")];
+    let i = 0;
+
+    function show(n) {
+      i = Math.max(0, Math.min(slides.length - 1, n));
+      slides.forEach((s, idx) => s.classList.toggle("active", idx === i));
+      document.getElementById("counter").textContent = (i + 1) + " / " + slides.length;
+      history.replaceState(null, "", "#" + (i + 1));
+    }
+
+    document.getElementById("prev").onclick = () => show(i - 1);
+    document.getElementById("next").onclick = () => show(i + 1);
+
+    document.addEventListener("keydown", (e) => {
+      if (["ArrowRight", "ArrowDown", "PageDown", " "].includes(e.key)) {
+        e.preventDefault();
+        show(i + 1);
+      } else if (["ArrowLeft", "ArrowUp", "PageUp", "Backspace"].includes(e.key)) {
+        e.preventDefault();
+        show(i - 1);
+      } else if (e.key === "Home") show(0);
+      else if (e.key === "End") show(slides.length - 1);
+      else if (e.key.toLowerCase() === "f") {
+        if (!document.fullscreenElement) document.documentElement.requestFullscreen();
+        else document.exitFullscreen();
+      }
+    });
+
+    const fromHash = parseInt(location.hash.replace("#", ""), 10);
+    show(Number.isFinite(fromHash) && fromHash >= 1 ? fromHash - 1 : 0);
+  </script>
+</body>
+</html>

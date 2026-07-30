@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Lottie from 'lottie-react'
 import AppNav, { SECTION_IDS } from './AppNav.jsx'
+import AuthScreen from './AuthScreen.jsx'
+import DashboardCharts from './DashboardCharts.jsx'
+import { authHeaders, clearSession, getStoredUser, getToken } from './auth.js'
 import scrapeLoadingAnimation from './assets/scrape-loading.json'
 import './App.css'
 
@@ -10,9 +13,10 @@ const DEFAULT_FACEBOOK_WATCH_SOURCE = 'https://www.facebook.com/groups/191265956
 async function fetchJSON(path, options) {
   let res
   try {
+    const { headers: optHeaders, ...rest } = options || {}
     res = await fetch(`${API_BASE}${path}`, {
-      headers: { 'Content-Type': 'application/json', ...options?.headers },
-      ...options,
+      headers: authHeaders({ 'Content-Type': 'application/json', ...optHeaders }),
+      ...rest,
     })
   } catch {
     throw new Error(
@@ -31,6 +35,12 @@ async function fetchJSON(path, options) {
     }
   }
   if (!res.ok) {
+    if (res.status === 401) {
+      clearSession()
+      const err = new Error('Session expirée. Reconnectez-vous.')
+      err.code = 'UNAUTHORIZED'
+      throw err
+    }
     const detail = data?.detail ?? res.statusText
     throw new Error(typeof detail === 'string' ? detail : JSON.stringify(detail))
   }
@@ -42,11 +52,17 @@ async function uploadCsv(file, defaultSource = 'csv') {
   fd.append('file', file)
   const res = await fetch(
     `${API_BASE}/collect/csv?default_source=${encodeURIComponent(defaultSource)}`,
-    { method: 'POST', body: fd },
+    { method: 'POST', headers: authHeaders(), body: fd },
   )
   const text = await res.text()
   const data = text ? JSON.parse(text) : null
   if (!res.ok) {
+    if (res.status === 401) {
+      clearSession()
+      const err = new Error('Session expirée. Reconnectez-vous.')
+      err.code = 'UNAUTHORIZED'
+      throw err
+    }
     const detail = data?.detail ?? res.statusText
     throw new Error(typeof detail === 'string' ? detail : JSON.stringify(detail))
   }
@@ -663,7 +679,7 @@ function StatBlock({ title, mapObj, labelKind, grandTotal, onItemClick }) {
   )
 }
 
-function DashboardKpi({ label, value, accent, onClick, hint }) {
+function DashboardKpi({ label, value, accent, onClick, hint, hintValue }) {
   const clickable = typeof onClick === 'function' && value > 0
   return (
     <div
@@ -685,11 +701,14 @@ function DashboardKpi({ label, value, accent, onClick, hint }) {
     >
       <span className="kpi-label">{label}</span>
       <span className="kpi-value">{value}</span>
+      {hintValue ? <span className="kpi-hint">{hintValue}</span> : null}
     </div>
   )
 }
 
 export default function App() {
+  const [user, setUser] = useState(() => (getToken() ? getStoredUser() : null))
+  const [authChecking, setAuthChecking] = useState(() => Boolean(getToken()))
   const [items, setItems] = useState([])
   const [stats, setStats] = useState(null)
   const [source, setSource] = useState('formulaire')
@@ -741,23 +760,66 @@ export default function App() {
 
   const load = useCallback(async () => {
     setError(null)
-    const [listData, statsData] = await Promise.all([
-      fetchJSON('/feedbacks?limit=200'),
-      fetchJSON('/feedbacks/stats/summary'),
-    ])
-    setItems(listData)
-    setStats(statsData)
+    try {
+      const [listData, statsData] = await Promise.all([
+        fetchJSON('/feedbacks?limit=200'),
+        fetchJSON('/feedbacks/stats/summary'),
+      ])
+      setItems(listData)
+      setStats(statsData)
+    } catch (err) {
+      if (err.code === 'UNAUTHORIZED') {
+        setUser(null)
+        return
+      }
+      throw err
+    }
   }, [])
 
   useEffect(() => {
-    load().catch((e) => setError(e.message))
-  }, [load])
+    let cancelled = false
+    async function verifySession() {
+      if (!getToken()) {
+        setAuthChecking(false)
+        return
+      }
+      try {
+        const me = await fetchJSON('/auth/me')
+        if (!cancelled) setUser(me)
+      } catch {
+        clearSession()
+        if (!cancelled) setUser(null)
+      } finally {
+        if (!cancelled) setAuthChecking(false)
+      }
+    }
+    verifySession()
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  function handleLogout() {
+    clearSession()
+    setUser(null)
+    setItems([])
+    setStats(null)
+    setMenuOpen(false)
+  }
+  useEffect(() => {
+    if (!user) return
+    load().catch((e) => {
+      if (e.code === 'UNAUTHORIZED') setUser(null)
+      else setError(e.message)
+    })
+  }, [load, user])
 
   useEffect(() => {
+    if (!user) return
     fetchJSON(`/collect/facebook/watch-alerts?source_url=${encodeURIComponent(DEFAULT_FACEBOOK_WATCH_SOURCE)}`)
       .then((alerts) => setFbWatchAlerts(alerts))
       .catch(() => {})
-  }, [])
+  }, [user])
 
   useEffect(() => {
     if (botPreview && botResultRef.current) {
@@ -1101,6 +1163,18 @@ export default function App() {
     }
   }
 
+  if (authChecking) {
+    return (
+      <div className="auth-page">
+        <p className="auth-checking">Vérification de la session…</p>
+      </div>
+    )
+  }
+
+  if (!user) {
+    return <AuthScreen onAuthenticated={setUser} />
+  }
+
   return (
     <div className="app">
       <AppNav
@@ -1131,6 +1205,15 @@ export default function App() {
         <h1>Retours clients</h1>
           <p className="header-subtitle">Automatisation des feedbacks — Orange Tunisie</p>
         </div>
+        <div className="header-user">
+          <div className="header-user-meta">
+            <strong>{user.full_name}</strong>
+            <span>{user.matricule}</span>
+          </div>
+          <button type="button" className="btn ghost header-logout" onClick={handleLogout}>
+            Déconnexion
+          </button>
+        </div>
       </header>
 
       {error ? (
@@ -1144,7 +1227,16 @@ export default function App() {
 
       {stats ? (
         <section id={SECTION_IDS.dashboard} className="panel stats-panel app-section">
-          <h2>Tableau de bord</h2>
+          <div className="dash-hero">
+            <div>
+              <h2>Tableau de bord</h2>
+              <p className="dash-hero-sub">Vue d’ensemble des retours clients Orange Tunisie</p>
+            </div>
+            <div className="dash-hero-badges">
+              <span className="dash-badge">{stats.total} retours</span>
+              <span className="dash-badge dash-badge--warn">{stats.high_urgency ?? 0} urgences</span>
+            </div>
+          </div>
           <div className="kpi-grid">
             <DashboardKpi
               label="Total retours"
@@ -1152,23 +1244,39 @@ export default function App() {
               accent
               onClick={() => clearHistoryFilter()}
               hint="Afficher tous les retours dans l’historique"
+              hintValue="Tous canaux"
             />
             <DashboardKpi
               label="Urgence haute"
               value={stats.high_urgency ?? 0}
               onClick={() => goToHistoryFilter('urgency', 'haute', 'Urgence haute')}
+              hintValue={
+                stats.total > 0
+                  ? `${Math.round(((stats.high_urgency ?? 0) / stats.total) * 100)}% du total`
+                  : '0%'
+              }
             />
             <DashboardKpi
               label="Sentiment négatif"
               value={stats.negative_sentiment ?? 0}
               onClick={() => goToHistoryFilter('sentiment', '__negative__', 'Sentiment négatif')}
+              hintValue={
+                stats.total > 0
+                  ? `${Math.round(((stats.negative_sentiment ?? 0) / stats.total) * 100)}% du total`
+                  : '0%'
+              }
             />
             <DashboardKpi
               label="7 derniers jours"
               value={stats.last_7_days ?? 0}
               onClick={() => goToHistoryFilter('created_at', '__last_7_days__', '7 derniers jours')}
+              hintValue="Activité récente"
             />
           </div>
+
+          <DashboardCharts stats={stats} />
+
+          <h3 className="dash-section-title">Détail des répartitions</h3>
           <div className="stat-grid">
             <StatBlock
               title="Par catégorie"

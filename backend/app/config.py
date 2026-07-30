@@ -16,7 +16,7 @@ class Settings(BaseSettings):
         env_ignore_empty=True,
     )
 
-    database_url: str = "postgresql://feedback:feedback@localhost:5432/client_feedback"
+    database_url: str = "sqlite:///./dev.db"
     # CORS pour local + Render (CD)
     cors_allow_origin_regex: str = (
         r"http://(localhost|127\.0\.0\.1):\d+|https://[\w-]+\.onrender\.com"
@@ -85,6 +85,11 @@ class Settings(BaseSettings):
     vonage_api_key: str = ""
     vonage_api_secret: str = ""
     vonage_from: str = ""
+
+    # Auth JWT — opérateurs service client
+    jwt_secret: str = "change-me-client-feedback-dev-secret"
+    jwt_algorithm: str = "HS256"
+    jwt_expire_minutes: int = 60 * 12
 
 
 settings = Settings()

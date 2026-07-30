@@ -1,0 +1,37 @@
+@startuml
+skinparam backgroundColor #FFFFFF
+skinparam shadowing false
+skinparam defaultFontName Arial
+skinparam defaultFontSize 13
+skinparam RectangleBorderColor #FF7900
+skinparam RectangleBackgroundColor #FFFFFF
+skinparam RoundCorner 10
+skinparam Padding 8
+
+' === Titre ===
+rectangle " <color:#FFFFFF><b><size:22>PROBLÉMATIQUE</size></b></color> " as TITRE #FF7900
+
+' === Phrase centrale ===
+rectangle " <b><size:15>Comment automatiser la collecte, l'analyse et le traitement</size></b>\n<b><size:15>des feedbacks clients multi-sources afin d'améliorer</size></b>\n<b><size:15>la réactivité du service client Orange Tunisie ?</size></b> " as QUESTION #FFF4E8
+
+' === 4 blocs de contenu (sans flèches) ===
+rectangle " <b><color:#FF7900><size:16>Sources dispersées</size></color></b>\n\n• Commentaires Facebook\n• Veille page / groupes\n• Fichiers CSV " as B1 #FFFFFF
+
+rectangle " <b><color:#FF7900><size:16>Traitement manuel</size></color></b>\n\n• Lecture cas par cas\n• Pas de priorisation auto\n• Charge élevée agent " as B2 #FFFFFF
+
+rectangle " <b><color:#FF7900><size:16>Urgences ratées</size></color></b>\n\n• Sentiment négatif non détecté\n• Réclamations critiques diluées\n• Impact satisfaction client " as B3 #FFFFFF
+
+rectangle " <b><color:#FF7900><size:16>Chaîne absente</size></color></b>\n\n• Pas de NLP intégré\n• Pas d'actions automatiques\n• Peu de traçabilité / suivi " as B4 #FFFFFF
+
+' === Enjeu ===
+rectangle " <b><color:#FF7900>Enjeu :</color></b> réduire le temps de traitement et fiabiliser la priorisation\ndes retours clients grâce à une solution automatisée\n(collecte → analyse → action). " as ENJEU #FFFFFF
+
+' Disposition visuelle uniquement (liens cachés = pas de diagramme)
+TITRE -[hidden]down-> QUESTION
+QUESTION -[hidden]down-> B1
+B1 -[hidden]right-> B2
+B2 -[hidden]right-> B3
+B3 -[hidden]right-> B4
+B1 -[hidden]down-> ENJEU
+
+@enduml

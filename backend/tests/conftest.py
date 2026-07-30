@@ -62,7 +62,7 @@ def _truncate_tables() -> None:
     with engine.begin() as connection:
         connection.execute(
             text(
-                "TRUNCATE TABLE workflow_logs, feedbacks, facebook_watch_alerts "
+                "TRUNCATE TABLE workflow_logs, feedbacks, facebook_watch_alerts, users "
                 "RESTART IDENTITY CASCADE"
             )
         )
@@ -95,5 +95,28 @@ def db_session():
 def client():
     # The scheduler is disabled above; the normal lifespan remains useful to
     # validate application startup against the isolated test database.
+    with TestClient(app) as test_client:
+        register = test_client.post(
+            "/auth/register",
+            json={
+                "email": "operateur@example.com",
+                "password": "secret12",
+                "full_name": "Operateur Test",
+                "matricule": "OR-TEST-001",
+            },
+        )
+        assert register.status_code == 201, register.text
+        login = test_client.post(
+            "/auth/login",
+            json={"email": "operateur@example.com", "password": "secret12"},
+        )
+        assert login.status_code == 200, login.text
+        token = login.json()["access_token"]
+        test_client.headers.update({"Authorization": f"Bearer {token}"})
+        yield test_client
+
+
+@pytest.fixture
+def anon_client():
     with TestClient(app) as test_client:
         yield test_client

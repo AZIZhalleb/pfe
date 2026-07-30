@@ -1,0 +1,145 @@
+@startuml Diagramme_de_Classes
+title Diagramme de classes — Client Feedback Automation
+
+skinparam classAttributeIconSize 0
+skinparam shadowing false
+skinparam class {
+  BackgroundColor White
+  BorderColor Black
+}
+skinparam enum {
+  BackgroundColor #F5F5F5
+  BorderColor Black
+}
+
+' ----- Entités principales -----
+
+class Feedback {
+  id : int
+  source : string
+  external_ref : string
+  customer_email : string
+  customer_phone : string
+  raw_text : string
+  category : string
+  urgency : string
+  sentiment : string
+  categorization_source : string
+  created_at : DateTime
+}
+
+class WorkflowLog {
+  id : int
+  feedback_id : int
+  action_type : string
+  detail : string
+  created_at : DateTime
+}
+
+class FacebookWatchAlert {
+  id : int
+  source_url : string
+  content_key : string
+  post_url : string
+  text : string
+  author : string
+  matched_keywords : string
+  direct_post_url : boolean
+  first_seen_at : DateTime
+  last_seen_at : DateTime
+}
+
+' ----- Valeurs possibles -----
+
+enum Categorie {
+  paiement
+  logistique
+  produit_technique
+  relation_client
+  commercial
+  autre
+}
+
+enum Urgence {
+  basse
+  moyenne
+  haute
+}
+
+enum Sentiment {
+  positif
+  neutre
+  négatif
+}
+
+enum TypeAction {
+  alert_call
+  email
+  promo
+  sms
+  none
+}
+
+' ----- Services (logique métier) -----
+
+class ServiceCollecte {
+  importer CSV()
+  scraper Facebook()
+  surveiller page/groupe()
+  ouvrir profil Facebook()
+  ouvrir conversation Messenger()
+}
+
+class ServiceCategorisation {
+  analyser texte()
+  (mots-clés + IA)
+}
+
+class ServiceWorkflow {
+  évaluer règles()
+  envoyer email / SMS / promo()
+  déclencher alert call()
+}
+
+' ----- Relations -----
+
+Feedback "1" --> "0..*" WorkflowLog : produit
+Feedback ..> Categorie
+Feedback ..> Urgence
+Feedback ..> Sentiment
+WorkflowLog ..> TypeAction
+
+ServiceCollecte ..> Feedback : crée
+ServiceCollecte ..> FacebookWatchAlert : crée (veille)
+ServiceCategorisation ..> Feedback : remplit\ncatégorie / urgence / sentiment
+ServiceWorkflow ..> Feedback : lit
+ServiceWorkflow ..> WorkflowLog : enregistre
+
+note top of Feedback
+  Retour client central
+  (Facebook, CSV ou saisie)
+end note
+
+note left of ServiceCollecte
+  Après scraping :
+  chaque commentaire peut avoir
+  un lien profil Facebook.
+  L'opérateur peut ouvrir le profil
+  ou démarrer une conversation
+  Messenger avec l'auteur.
+end note
+
+note right of FacebookWatchAlert
+  Veille Facebook :
+  alerte si un post contient
+  des mots-clés (ex. Orange).
+  Conservée 30 jours.
+  Indépendante de Feedback.
+end note
+
+note bottom of ServiceWorkflow
+  Pipeline :
+  Collecte → Catégorisation → Actions
+end note
+
+@enduml

@@ -1,0 +1,50 @@
+@startuml Diagramme_de_Sequence
+title Diagramme de séquence — Traitement d'un retour Facebook\nClient Feedback Automation
+
+skinparam shadowing false
+skinparam sequenceArrowThickness 1.5
+skinparam roundcorner 8
+skinparam ParticipantPadding 15
+skinparam BoxPadding 8
+
+actor "Opérateur" as Op
+participant "Interface\n(Frontend)" as UI
+participant "API\n(Backend)" as API
+participant "Facebook\n(Selenium)" as FB
+participant "Moteur NLP\n(mots-clés + IA)" as NLP
+database "PostgreSQL" as DB
+actor "Client final" as Client
+
+== 1. Collecte des commentaires ==
+Op -> UI : Saisir l'URL du post\net lancer le scraping
+UI -> API : POST /collect/facebook/selenium-scrape
+API -> FB : Extraire les commentaires\n(+ liens profil)
+FB --> API : Commentaires + profile_url
+API --> UI : Liste des commentaires
+UI --> Op : Afficher les commentaires\n(profil / Messenger)
+
+== 2. Analyse et enregistrement ==
+Op -> UI : Enregistrer un commentaire\ncomme retour
+UI -> API : POST /feedbacks
+API -> NLP : Catégoriser le texte
+NLP --> API : catégorie, urgence,\nsentiment
+API -> API : Évaluer les règles métier\n(alert_call, email, SMS, promo…)
+API -> DB : Sauver Feedback +\nWorkflowLog
+API --> UI : Retour analysé + actions
+UI --> Op : Afficher le résultat
+
+== 3. Récupération des coordonnées ==
+Op -> FB : Ouvrir Messenger\n(via profil Facebook)
+Op -> Client : Demander email / téléphone
+Client --> Op : Fournit ses coordonnées
+Op -> UI : Saisir email / téléphone
+
+== 4. Exécution des notifications ==
+Op -> UI : Déclencher l'action\n(email / SMS / promo)
+UI -> API : POST /feedbacks/{id}/dispatch-action
+API -> Client : Envoyer email (SMTP)\nou SMS (Vonage)
+API -> DB : Enregistrer le résultat
+API --> UI : Confirmation
+UI --> Op : Action effectuée
+
+@enduml

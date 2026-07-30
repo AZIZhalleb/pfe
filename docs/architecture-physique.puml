@@ -1,0 +1,61 @@
+@startuml Architecture_Physique
+title Architecture physique — Client Feedback Automation
+
+skinparam shadowing false
+skinparam componentStyle rectangle
+skinparam defaultTextAlignment center
+skinparam node {
+  BackgroundColor White
+  BorderColor Black
+}
+skinparam database {
+  BackgroundColor White
+  BorderColor Black
+}
+skinparam cloud {
+  BackgroundColor #F7F7F7
+  BorderColor Black
+}
+
+actor "Opérateur" as Op
+
+node "Poste de travail\n(Navigateur web)" as PC {
+  component "Frontend React\n(Interface)" as FE
+}
+
+node "Serveur Application\n(API FastAPI)" as SRV {
+  component "Backend Python\nREST API" as API
+  component "Selenium +\nChrome local" as SEL
+}
+
+database "Serveur Base de données\nPostgreSQL" as DB
+
+cloud "Services externes" as EXT {
+  component "Facebook" as FB
+  component "OpenAI / Ollama\n(NLP)" as NLP
+  component "Serveur SMTP\n(Email)" as SMTP
+  component "Vonage\n(SMS)" as SMS
+}
+
+Op --> FE : utilise
+FE --> API : HTTP / HTTPS\n(JSON)
+API --> DB : SQL
+API --> SEL : scraping
+SEL --> FB : extraction\ncommentaires
+API --> NLP : catégorisation
+API --> SMTP : envoi email
+API --> SMS : envoi SMS
+
+note bottom of SEL
+  Le scraping Facebook nécessite
+  Chrome sur la machine locale.
+  Non disponible sur le cloud Render.
+end note
+
+note right of SRV
+  Déploiement possible :
+  - Docker Compose (local)
+  - Render (cloud)
+end note
+
+@enduml

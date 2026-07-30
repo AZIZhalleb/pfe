@@ -39,7 +39,10 @@ def stats_summary(db: Session = Depends(get_db)):
     high_urgency = 0
     negative_sentiment = 0
     last_7_days = 0
-    week_ago = datetime.now(timezone.utc) - timedelta(days=7)
+    now = datetime.now(timezone.utc)
+    week_ago = now - timedelta(days=7)
+    day_keys = [(now - timedelta(days=i)).date().isoformat() for i in range(13, -1, -1)]
+    by_day_map: dict[str, int] = dict.fromkeys(day_keys, 0)
 
     for f in rows:
         c = f.category or "—"
@@ -60,6 +63,9 @@ def stats_summary(db: Session = Depends(get_db)):
                 created = created.replace(tzinfo=timezone.utc)
             if created >= week_ago:
                 last_7_days += 1
+            day_key = created.astimezone(timezone.utc).date().isoformat()
+            if day_key in by_day_map:
+                by_day_map[day_key] += 1
 
     return StatsSummary(
         total=len(rows),
@@ -70,6 +76,7 @@ def stats_summary(db: Session = Depends(get_db)):
         by_urgency=by_urgency,
         by_sentiment=by_sentiment,
         by_source=by_source,
+        by_day=[{"date": d, "count": by_day_map[d]} for d in day_keys],
     )
 
 

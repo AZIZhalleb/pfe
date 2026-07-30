@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Slide — Problématique</title>
+  <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@600;700;800&family=Source+Sans+3:wght@400;600;700&display=swap" rel="stylesheet" />
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      background: #2a2a2a;
+      font-family: "Source Sans 3", Arial, sans-serif;
+      padding: 24px;
+    }
+    .slide {
+      width: 1280px;
+      height: 720px;
+      background: #fff;
+      border-radius: 8px;
+      padding: 36px 48px 28px;
+      position: relative;
+      overflow: hidden;
+      box-shadow: 0 20px 50px rgba(0,0,0,.35);
+    }
+    .slide::before {
+      content: "";
+      position: absolute;
+      left: 0; top: 0; bottom: 0;
+      width: 10px;
+      background: #FF7900;
+    }
+    .banner {
+      background: #FF7900;
+      color: #fff;
+      display: inline-block;
+      padding: 12px 28px;
+      border-radius: 10px;
+      font-family: Montserrat, sans-serif;
+      font-weight: 800;
+      font-size: 28px;
+      letter-spacing: .02em;
+    }
+    .subtitle {
+      margin-top: 10px;
+      color: #595959;
+      font-weight: 700;
+      font-size: 16px;
+    }
+    .question {
+      margin: 22px 0 26px;
+      background: #FFF4E8;
+      border-left: 6px solid #FF7900;
+      border-radius: 0 14px 14px 0;
+      padding: 18px 22px;
+      font-family: Montserrat, sans-serif;
+      font-weight: 700;
+      font-size: 20px;
+      line-height: 1.35;
+      color: #111;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 16px;
+    }
+    .card {
+      background: #fff;
+      border: 1.5px solid #ececec;
+      border-radius: 16px;
+      padding: 18px 14px 16px;
+      text-align: center;
+      box-shadow: 0 8px 20px rgba(0,0,0,.06);
+      min-height: 250px;
+    }
+    .icon {
+      width: 58px;
+      height: 58px;
+      margin: 0 auto 12px;
+      border-radius: 50%;
+      background: #FFF4E8;
+      display: grid;
+      place-items: center;
+      font-size: 26px;
+    }
+    .card h3 {
+      font-family: Montserrat, sans-serif;
+      font-size: 16px;
+      font-weight: 800;
+      color: #FF7900;
+      margin-bottom: 10px;
+    }
+    .card p {
+      font-size: 14px;
+      line-height: 1.4;
+      color: #444;
+      text-align: left;
+    }
+    .card ul {
+      list-style: none;
+      text-align: left;
+      padding: 0;
+    }
+    .card li {
+      font-size: 13.5px;
+      color: #444;
+      line-height: 1.4;
+      margin: 7px 0;
+      padding-left: 14px;
+      position: relative;
+    }
+    .card li::before {
+      content: "•";
+      color: #FF7900;
+      position: absolute;
+      left: 0;
+      font-weight: 800;
+    }
+    .stat {
+      font-family: Montserrat, sans-serif;
+      font-size: 34px;
+      font-weight: 800;
+      color: #111;
+      line-height: 1;
+      margin-bottom: 6px;
+    }
+    .footer-box {
+      margin-top: 22px;
+      border: 2px solid #FF7900;
+      border-radius: 12px;
+      padding: 14px 18px;
+      font-size: 15px;
+      color: #222;
+      line-height: 1.4;
+    }
+    .footer-box strong { color: #FF7900; }
+    .brand {
+      position: absolute;
+      right: 28px;
+      bottom: 18px;
+      font-family: Montserrat, sans-serif;
+      font-weight: 800;
+      color: #FF7900;
+      font-size: 20px;
+    }
+    .hint {
+      margin-top: 14px;
+      color: #ccc;
+      font-size: 13px;
+      text-align: center;
+    }
+  </style>
+</head>
+<body>
+  <div>
+    <div class="slide" id="slide">
+      <div class="banner">PROBLÉMATIQUE</div>
+      <div class="subtitle">Client Feedback Automation — Orange Tunisie</div>
+
+      <div class="question">
+        Comment automatiser la collecte, l’analyse et le traitement des feedbacks clients multi-sources afin d’améliorer la réactivité du service client Orange Tunisie ?
+      </div>
+
+      <div class="grid">
+        <div class="card">
+          <div class="icon">📥</div>
+          <div class="stat">3+</div>
+          <h3>Sources dispersées</h3>
+          <ul>
+            <li>Commentaires Facebook</li>
+            <li>Veille page / groupes</li>
+            <li>Fichiers CSV</li>
+          </ul>
+        </div>
+
+        <div class="card">
+          <div class="icon">⏱️</div>
+          <div class="stat">Manuel</div>
+          <h3>Traitement lent</h3>
+          <ul>
+            <li>Lecture cas par cas</li>
+            <li>Pas de priorisation auto</li>
+            <li>Charge élevée pour l’agent</li>
+          </ul>
+        </div>
+
+        <div class="card">
+          <div class="icon">⚠️</div>
+          <div class="stat">Risque</div>
+          <h3>Urgences ratées</h3>
+          <ul>
+            <li>Sentiment négatif non détecté</li>
+            <li>Réclamations critiques diluées</li>
+            <li>Impact satisfaction client</li>
+          </ul>
+        </div>
+
+        <div class="card">
+          <div class="icon">🔗</div>
+          <div class="stat">Gap</div>
+          <h3>Chaîne absente</h3>
+          <ul>
+            <li>Pas de NLP intégré</li>
+            <li>Pas d’actions auto</li>
+            <li>Peu de traçabilité / suivi</li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="footer-box">
+        <strong>Enjeu :</strong> réduire le temps de traitement et fiabiliser la priorisation des retours clients grâce à une solution automatisée (collecte → analyse → action).
+      </div>
+
+      <div class="brand">orange</div>
+    </div>
+    <p class="hint">Capture cette slide (Win + Shift + S) → colle dans Canva</p>
+  </div>
+</body>
+</html>

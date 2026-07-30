@@ -1,0 +1,49 @@
+@startuml Contexte_du_projet
+title Contexte du projet — Client Feedback Automation\nOrange Tunisie
+
+skinparam backgroundColor #FFFFFF
+skinparam shadowing false
+skinparam defaultFontName Arial
+skinparam defaultFontSize 14
+
+skinparam rectangle {
+  BackgroundColor #FFF4E8
+  BorderColor #FF7900
+  RoundCorner 12
+  FontStyle bold
+}
+
+skinparam actor {
+  BackgroundColor #FFFFFF
+  BorderColor #000000
+}
+
+skinparam arrow {
+  Color #595959
+}
+
+actor "Opérateur\nService Client" as Operateur
+actor "Client\nfinal" as Client
+
+rectangle "Client Feedback Automation\n(MVP Orange Tunisie)" as Systeme
+
+actor "Facebook" as Facebook
+actor "NLP\n(OpenAI / Ollama)" as NLP
+actor "SMTP\n(Email)" as SMTP
+actor "Vonage\n(SMS)" as Vonage
+database "PostgreSQL" as DB
+
+Operateur --> Systeme : utilise\n(dashboard, collecte, actions)
+Client --> Systeme : feedbacks\n(FB / CSV)
+Systeme --> Facebook : collecte / veille
+Systeme --> NLP : catégorisation
+Systeme --> SMTP : notifications email
+Systeme --> Vonage : notifications SMS
+Systeme --> DB : persistance
+
+note bottom of Systeme
+  **Objectif :** automatiser
+  Collecte → Analyse → Actions
+end note
+
+@enduml
