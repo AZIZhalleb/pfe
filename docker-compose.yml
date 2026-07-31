@@ -27,6 +27,11 @@ services:
       DATABASE_URL: postgresql://${POSTGRES_USER:-feedback}:${POSTGRES_PASSWORD:-feedback}@db:5432/${POSTGRES_DB:-client_feedback}
       USE_OPENAI_CATEGORIZATION: ${USE_OPENAI_CATEGORIZATION:-false}
       USE_OLLAMA_CATEGORIZATION: ${USE_OLLAMA_CATEGORIZATION:-false}
+      # Chatbot : Ollama sur la machine hôte (pas dans le conteneur)
+      USE_OLLAMA_CHAT: ${USE_OLLAMA_CHAT:-true}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-mistral}
+      OLLAMA_CHAT_MODEL: ${OLLAMA_CHAT_MODEL:-}
       FACEBOOK_WATCH_SCHEDULER_ENABLED: "false"
       FACEBOOK_SELENIUM_HEADLESS: "true"
       # Profil Chrome Windows ne marche pas dans le conteneur Linux :
@@ -34,6 +39,8 @@ services:
       # FACEBOOK_SELENIUM_CHROME_USER_DATA_DIR dans backend/.env.
       FACEBOOK_SELENIUM_CHROME_USER_DATA_DIR: ""
       FACEBOOK_SELENIUM_FAST_MODE: ${FACEBOOK_SELENIUM_FAST_MODE:-true}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     depends_on:
       db:
         condition: service_healthy
@@ -64,13 +71,13 @@ services:
     volumes:
       - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - prometheus_data:/prometheus
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     command:
       - --config.file=/etc/prometheus/prometheus.yml
       - --storage.tsdb.path=/prometheus
       - --web.enable-lifecycle
-    depends_on:
-      api:
-        condition: service_healthy
+    # Pas de depends_on api : l’API peut tourner en local (Selenium/Chrome).
 
   grafana:
     image: grafana/grafana:11.3.1

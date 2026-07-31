@@ -36,14 +36,14 @@ def migrate_sqlite_schema(engine) -> None:
         idx_names = {i["name"] for i in insp.get_indexes("feedbacks")}
         if "ix_feedbacks_external_ref" not in idx_names:
             conn.execute(
-                text("CREATE UNIQUE INDEX IF NOT EXISTS ix_feedbacks_external_ref ON feedbacks (external_ref)")
+                text("CREATE INDEX IF NOT EXISTS ix_feedbacks_external_ref ON feedbacks (external_ref)")
             )
         conn.execute(text("CREATE INDEX IF NOT EXISTS ix_feedbacks_customer_email ON feedbacks (customer_email)"))
         conn.execute(text("CREATE INDEX IF NOT EXISTS ix_feedbacks_customer_phone ON feedbacks (customer_phone)"))
 
 
 def migrate_feedbacks_columns(engine) -> None:
-    """Ajoute des colonnes manquantes (SQLite, PostgreSQL, etc.)."""
+    """Ajoute des colonnes manquantes et adapte l’unicité external_ref par propriétaire."""
     with engine.begin() as conn:
         insp = inspect(conn)
         if not insp.has_table("feedbacks"):
@@ -51,6 +51,42 @@ def migrate_feedbacks_columns(engine) -> None:
         cols = {c["name"] for c in insp.get_columns("feedbacks")}
         if "categorization_source" not in cols:
             conn.execute(text("ALTER TABLE feedbacks ADD COLUMN categorization_source VARCHAR(32)"))
+        if "owner_user_id" not in cols:
+            conn.execute(text("ALTER TABLE feedbacks ADD COLUMN owner_user_id INTEGER"))
+        conn.execute(
+            text("CREATE INDEX IF NOT EXISTS ix_feedbacks_owner_user_id ON feedbacks (owner_user_id)")
+        )
+
+        # Remplacer l’ancien UNIQUE global sur external_ref par (owner_user_id, external_ref).
+        dialect = engine.dialect.name
+        idx_names = {i["name"] for i in insp.get_indexes("feedbacks")}
+        if dialect == "postgresql":
+            # Ancien unique=True SQLAlchemy → contrainte ou index unique.
+            conn.execute(text("DROP INDEX IF EXISTS ix_feedbacks_external_ref"))
+            conn.execute(
+                text(
+                    "ALTER TABLE feedbacks DROP CONSTRAINT IF EXISTS "
+                    "feedbacks_external_ref_key"
+                )
+            )
+            for uc in insp.get_unique_constraints("feedbacks"):
+                cols = uc.get("column_names") or []
+                name = uc.get("name")
+                if name and cols == ["external_ref"]:
+                    conn.execute(text(f'ALTER TABLE feedbacks DROP CONSTRAINT IF EXISTS "{name}"'))
+        elif dialect == "sqlite" and "ix_feedbacks_external_ref" in idx_names:
+            conn.execute(text("DROP INDEX IF EXISTS ix_feedbacks_external_ref"))
+
+        conn.execute(
+            text("CREATE INDEX IF NOT EXISTS ix_feedbacks_external_ref ON feedbacks (external_ref)")
+        )
+        if dialect in ("postgresql", "sqlite"):
+            conn.execute(
+                text(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS uq_feedbacks_owner_external_ref "
+                    "ON feedbacks (owner_user_id, external_ref)"
+                )
+            )
 
 
 def get_db():

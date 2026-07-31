@@ -1,11 +1,13 @@
 from datetime import datetime, timedelta, timezone
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.models import Feedback, WorkflowLog
+from app.deps_auth import get_current_user
+from app.models import Feedback, User, WorkflowLog
 from app.schemas import (
     FeedbackBulkDeleteIn,
     FeedbackBulkDeleteOut,
@@ -23,15 +25,32 @@ from app.services.workflow_dispatch import run_dispatch_actions_on_feedback
 
 router = APIRouter()
 
+CurrentUser = Annotated[User, Depends(get_current_user)]
+DbSession = Annotated[Session, Depends(get_db)]
+
 
 def _is_negative_sentiment(value: str | None) -> bool:
     s = (value or "").strip().lower()
     return s in ("négatif", "negatif", "negative")
 
 
+def _owned_feedback_or_404(db: Session, feedback_id: int, user: User) -> Feedback:
+    fb = db.scalar(
+        select(Feedback).where(
+            Feedback.id == feedback_id,
+            Feedback.owner_user_id == user.id,
+        )
+    )
+    if not fb:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Feedback introuvable")
+    return fb
+
+
 @router.get("/stats/summary", response_model=StatsSummary)
-def stats_summary(db: Session = Depends(get_db)):
-    rows = db.scalars(select(Feedback)).all()
+def stats_summary(current_user: CurrentUser, db: DbSession):
+    rows = db.scalars(
+        select(Feedback).where(Feedback.owner_user_id == current_user.id)
+    ).all()
     by_category: dict[str, int] = {}
     by_urgency: dict[str, int] = {}
     by_sentiment: dict[str, int] = {}
@@ -81,16 +100,25 @@ def stats_summary(db: Session = Depends(get_db)):
 
 
 @router.get("", response_model=list[FeedbackRead])
-def list_feedbacks(skip: int = 0, limit: int = 50, db: Session = Depends(get_db)):
-    stmt = select(Feedback).order_by(Feedback.created_at.desc()).offset(skip).limit(limit)
+def list_feedbacks(
+    current_user: CurrentUser,
+    db: DbSession,
+    skip: int = 0,
+    limit: int = 50,
+):
+    stmt = (
+        select(Feedback)
+        .where(Feedback.owner_user_id == current_user.id)
+        .order_by(Feedback.created_at.desc())
+        .offset(skip)
+        .limit(limit)
+    )
     return list(db.scalars(stmt).all())
 
 
 @router.get("/{feedback_id}", response_model=FeedbackWithActions)
-def get_feedback(feedback_id: int, db: Session = Depends(get_db)):
-    fb = db.get(Feedback, feedback_id)
-    if not fb:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Feedback introuvable")
+def get_feedback(feedback_id: int, current_user: CurrentUser, db: DbSession):
+    fb = _owned_feedback_or_404(db, feedback_id, current_user)
     logs = db.scalars(
         select(WorkflowLog).where(WorkflowLog.feedback_id == feedback_id).order_by(WorkflowLog.created_at)
     ).all()
@@ -100,7 +128,7 @@ def get_feedback(feedback_id: int, db: Session = Depends(get_db)):
 
 
 @router.post("", response_model=FeedbackWithActions, status_code=status.HTTP_201_CREATED)
-def create_feedback(payload: FeedbackCreate, db: Session = Depends(get_db)):
+def create_feedback(payload: FeedbackCreate, current_user: CurrentUser, db: DbSession):
     result, _ = ingest_feedback(
         db,
         source=payload.source,
@@ -108,16 +136,26 @@ def create_feedback(payload: FeedbackCreate, db: Session = Depends(get_db)):
         external_ref=payload.external_ref,
         customer_email=payload.customer_email,
         customer_phone=payload.customer_phone,
+        owner_user_id=current_user.id,
     )
     return result
 
 
 @router.post("/bulk-delete", response_model=FeedbackBulkDeleteOut)
-def bulk_delete_feedbacks(body: FeedbackBulkDeleteIn, db: Session = Depends(get_db)):
-    """Supprime plusieurs retours et leurs journaux de workflow associés."""
+def bulk_delete_feedbacks(
+    body: FeedbackBulkDeleteIn,
+    current_user: CurrentUser,
+    db: DbSession,
+):
+    """Supprime plusieurs retours (uniquement ceux du compte connecté) et leurs journaux."""
     unique_ids = list(dict.fromkeys(body.ids))
     existing = set(
-        db.scalars(select(Feedback.id).where(Feedback.id.in_(unique_ids))).all()
+        db.scalars(
+            select(Feedback.id).where(
+                Feedback.id.in_(unique_ids),
+                Feedback.owner_user_id == current_user.id,
+            )
+        ).all()
     )
     not_found = [i for i in unique_ids if i not in existing]
     if not existing:
@@ -131,10 +169,8 @@ def bulk_delete_feedbacks(body: FeedbackBulkDeleteIn, db: Session = Depends(get_
 
 
 @router.delete("/{feedback_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_feedback(feedback_id: int, db: Session = Depends(get_db)):
-    fb = db.get(Feedback, feedback_id)
-    if not fb:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Feedback introuvable")
+def delete_feedback(feedback_id: int, current_user: CurrentUser, db: DbSession):
+    fb = _owned_feedback_or_404(db, feedback_id, current_user)
     db.execute(delete(WorkflowLog).where(WorkflowLog.feedback_id == feedback_id))
     db.delete(fb)
     db.commit()
@@ -144,15 +180,14 @@ def delete_feedback(feedback_id: int, db: Session = Depends(get_db)):
 def dispatch_action_on_feedback(
     feedback_id: int,
     body: FeedbackDispatchIn,
-    db: Session = Depends(get_db),
+    current_user: CurrentUser,
+    db: DbSession,
 ):
     """
     Relance une action du workflow (e-mail, SMS, etc.) pour un retour existant
     et ajoute des entrées dans l’historique (`WorkflowLog`).
     """
-    fb = db.get(Feedback, feedback_id)
-    if not fb:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Feedback introuvable")
+    fb = _owned_feedback_or_404(db, feedback_id, current_user)
 
     sel = body.action_type.strip().lower()
     if not sel:

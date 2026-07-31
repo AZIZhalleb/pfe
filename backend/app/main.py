@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 from app import models  # noqa: F401 — enregistre les modèles ORM
 from app.config import settings
 from app.database import Base, SessionLocal, engine, get_db, migrate_feedbacks_columns, migrate_sqlite_schema
-from app.routers import auth, collect, feedbacks
+from app.routers import auth, chat, collect, feedbacks
 from app.schemas import FacebookWatchScanIn
 from app.deps_auth import get_current_user
 
@@ -130,6 +130,12 @@ app.add_middleware(
 
 app.include_router(auth.router, prefix="/auth", tags=["auth"])
 app.include_router(
+    chat.router,
+    prefix="/chat",
+    tags=["chat"],
+    dependencies=[Depends(get_current_user)],
+)
+app.include_router(
     feedbacks.router,
     prefix="/feedbacks",
     tags=["feedbacks"],
@@ -156,9 +162,11 @@ def _openai_status() -> dict:
         "openai_key_configured": bool(key),
         "use_openai_categorization": settings.use_openai_categorization,
         "use_ollama_categorization": settings.use_ollama_categorization,
+        "use_ollama_chat": getattr(settings, "use_ollama_chat", True),
         "categorization_order": getattr(settings, "categorization_order", "openai_first"),
         "ollama_base_url": settings.ollama_base_url,
         "ollama_model": settings.ollama_model,
+        "ollama_chat_model": (getattr(settings, "ollama_chat_model", None) or settings.ollama_model),
     }
 
 

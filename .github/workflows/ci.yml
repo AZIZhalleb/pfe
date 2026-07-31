@@ -35,6 +35,7 @@ jobs:
       TEST_DATABASE_URL: postgresql://feedback:feedback@localhost:5432/client_feedback_test
       USE_OPENAI_CATEGORIZATION: "false"
       USE_OLLAMA_CATEGORIZATION: "false"
+      USE_OLLAMA_CHAT: "false"
       FACEBOOK_WATCH_SCHEDULER_ENABLED: "false"
 
     steps:

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Lottie from 'lottie-react'
 import AppNav, { SECTION_IDS } from './AppNav.jsx'
+import AssistantChat from './AssistantChat.jsx'
 import AuthScreen from './AuthScreen.jsx'
 import DashboardCharts from './DashboardCharts.jsx'
 import { authHeaders, clearSession, getStoredUser, getToken } from './auth.js'
@@ -98,6 +99,87 @@ function fbDispatchableActionTypes(workflowLogs) {
     if (t === 'email' || t === 'sms' || t === 'promo') out.add(t)
   }
   return [...out]
+}
+
+const DISPATCH_SUCCESS_STATUSES = new Set([
+  'simulated',
+  'sent',
+  'processed',
+  'ok',
+  'delivered',
+])
+
+function actionTypeLabelFr(actionType) {
+  const t = String(actionType || '').toLowerCase()
+  if (t === 'email') return 'E-mail'
+  if (t === 'sms') return 'SMS'
+  if (t === 'promo') return 'Code promo'
+  if (t === 'none') return 'Aucune action requise'
+  return actionType || 'Action'
+}
+
+/** Dernière action email/SMS/promo réellement exécutée (detail préfixé par [status]). */
+function findDispatchedAction(workflowLogs) {
+  const compact = compactWorkflowLogs(workflowLogs)
+  for (let i = compact.length - 1; i >= 0; i -= 1) {
+    const log = compact[i]
+    const t = String(log?.action_type || '').toLowerCase()
+    if (t !== 'email' && t !== 'sms' && t !== 'promo') continue
+    const match = String(log?.detail || '').match(/^\[([^\]]+)\]/)
+    if (!match) continue
+    if (DISPATCH_SUCCESS_STATUSES.has(match[1].toLowerCase())) {
+      return { action_type: t, status: match[1].toLowerCase() }
+    }
+  }
+  return null
+}
+
+/**
+ * Statut opérateur d’une ligne scrape :
+ * - pending : scrapé seulement
+ * - categorized : IA + workflow, action pas encore envoyée
+ * - done : action envoyée, ou aucune action requise
+ */
+function scrapeTreatmentStatus(rowRes) {
+  if (!rowRes) {
+    return { key: 'pending', label: 'À traiter', detail: null }
+  }
+  const dispatched = findDispatchedAction(rowRes.workflow_logs)
+  if (dispatched) {
+    return {
+      key: 'done',
+      label: 'Traité',
+      detail: `Action envoyée : ${actionTypeLabelFr(dispatched.action_type)}`,
+    }
+  }
+  const dispatchable = fbDispatchableActionTypes(rowRes.workflow_logs)
+  if (dispatchable.length === 0) {
+    const compact = compactWorkflowLogs(rowRes.workflow_logs)
+    const onlyNone =
+      compact.length > 0 && compact.every((log) => String(log.action_type || '').toLowerCase() === 'none')
+    if (onlyNone || compact.length === 0) {
+      return {
+        key: 'done',
+        label: 'Traité',
+        detail: 'Aucune action requise',
+      }
+    }
+  }
+  return {
+    key: 'categorized',
+    label: 'Catégorisé',
+    detail: 'Choisissez et envoyez une action',
+  }
+}
+
+function ScrapeTreatmentBadge({ status }) {
+  if (!status) return null
+  return (
+    <span className={`fb-treat-badge fb-treat-badge--${status.key}`}>
+      {status.key === 'done' ? <span className="fb-treat-badge-check" aria-hidden>✓</span> : null}
+      {status.label}
+    </span>
+  )
 }
 
 /** Affichage compact: garde la dernière occurrence de chaque action. */
@@ -755,6 +837,8 @@ export default function App() {
   const [rawText, setRawText] = useState('')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState(null)
+  const [toasts, setToasts] = useState([])
+  const toastTimersRef = useRef(new Map())
   const [lastResult, setLastResult] = useState(null)
   const [fbWatchUrl, setFbWatchUrl] = useState(DEFAULT_FACEBOOK_WATCH_SOURCE)
   const [fbWatchLoading, setFbWatchLoading] = useState(false)
@@ -768,6 +852,7 @@ export default function App() {
   const [fbScrapeMode, setFbScrapeMode] = useState('comments')
   const [fbScrapeRowBusy, setFbScrapeRowBusy] = useState(null)
   const [fbScrapeRowResults, setFbScrapeRowResults] = useState({})
+  const [fbScrapeStatusFilter, setFbScrapeStatusFilter] = useState(null)
   const [fbWatchProcessLoading, setFbWatchProcessLoading] = useState(null)
   const [fbDispatchEmail, setFbDispatchEmail] = useState({})
   const [fbDispatchPromoEmail, setFbDispatchPromoEmail] = useState({})
@@ -795,6 +880,30 @@ export default function App() {
   const [detailOpen, setDetailOpen] = useState(false)
   const [detail, setDetail] = useState(null)
   const [detailLoading, setDetailLoading] = useState(false)
+
+  function dismissToast(id) {
+    setToasts((prev) => prev.filter((t) => t.id !== id))
+    const timer = toastTimersRef.current.get(id)
+    if (timer) {
+      window.clearTimeout(timer)
+      toastTimersRef.current.delete(id)
+    }
+  }
+
+  function showToast(message, { tone = 'success', durationMs = 4500 } = {}) {
+    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+    setToasts((prev) => [...prev.slice(-3), { id, message, tone }])
+    const timer = window.setTimeout(() => dismissToast(id), durationMs)
+    toastTimersRef.current.set(id, timer)
+  }
+
+  useEffect(() => {
+    const timers = toastTimersRef.current
+    return () => {
+      for (const timer of timers.values()) window.clearTimeout(timer)
+      timers.clear()
+    }
+  }, [])
 
   const load = useCallback(async () => {
     setError(null)
@@ -917,6 +1026,18 @@ export default function App() {
     })
   }
 
+  const allFilteredHistorySelected =
+    filteredHistoryItems.length > 0 &&
+    filteredHistoryItems.every((f) => historySelected.has(f.id))
+
+  function toggleSelectAllHistory() {
+    if (allFilteredHistorySelected) {
+      setHistorySelected(new Set())
+      return
+    }
+    setHistorySelected(new Set(filteredHistoryItems.map((f) => f.id)))
+  }
+
   async function deleteSelectedHistory() {
     const ids = [...historySelected]
     if (ids.length === 0) return
@@ -934,6 +1055,11 @@ export default function App() {
       }
       setHistorySelected(new Set())
       await load()
+      showToast(
+        ids.length > 1
+          ? `${ids.length} retours supprimés.`
+          : 'Retour supprimé.',
+      )
     } catch (err) {
       setError(err.message)
     } finally {
@@ -1000,6 +1126,7 @@ export default function App() {
     setFbScrapeData(null)
     setFbScrapeMode(mode)
     setFbScrapeRowResults({})
+    setFbScrapeStatusFilter(null)
     setFbDispatchEmail({})
     setFbDispatchPromoEmail({})
     setFbDispatchPhone({})
@@ -1016,6 +1143,16 @@ export default function App() {
         body: JSON.stringify(payload),
       })
       setFbScrapeData(data)
+      const n = data?.comments_total ?? (Array.isArray(data?.comments) ? data.comments.length : 0)
+      if (mode === 'post') {
+        showToast('Scraping terminé — publication extraite.')
+      } else {
+        showToast(
+          n > 0
+            ? `Scraping terminé — ${n} commentaire${n > 1 ? 's' : ''} trouvé${n > 1 ? 's' : ''}.`
+            : 'Scraping terminé.',
+        )
+      }
       return data
     } catch (err) {
       setError(err.message)
@@ -1050,6 +1187,12 @@ export default function App() {
         const data = job.result
         setFbWatchData(data)
         setFbWatchAlerts(data?.active_alerts ?? [])
+        const alertCount = (data?.active_alerts ?? []).length
+        showToast(
+          alertCount > 0
+            ? `Vérification terminée — ${alertCount} alerte${alertCount > 1 ? 's' : ''}.`
+            : 'Vérification terminée — aucune nouvelle alerte.',
+        )
         break
       }
     } catch (err) {
@@ -1118,6 +1261,12 @@ export default function App() {
       })
       setFbScrapeRowResults((prev) => ({ ...prev, [FB_POST_PREVIEW_ROW_KEY]: created }))
       await load()
+      const status = scrapeTreatmentStatus(created)
+      if (status.key === 'done') {
+        showToast('Publication traitée — aucune action requise.')
+      } else {
+        showToast('Publication catégorisée — choisissez une action.')
+      }
     } catch (err) {
       setError(err.message)
     } finally {
@@ -1139,6 +1288,12 @@ export default function App() {
       })
       setFbScrapeRowResults((prev) => ({ ...prev, [index]: created }))
       await load()
+      const status = scrapeTreatmentStatus(created)
+      if (status.key === 'done') {
+        showToast('Commentaire traité — aucune action requise.')
+      } else {
+        showToast('Commentaire catégorisé — choisissez une action.')
+      }
     } catch (err) {
       setError(err.message)
     } finally {
@@ -1172,6 +1327,7 @@ export default function App() {
       const full = await fetchJSON(`/feedbacks/${r.id}`)
       setFbScrapeRowResults((prev) => ({ ...prev, [rowIdx]: full }))
       await load()
+      showToast(`Commentaire traité — ${actionTypeLabelFr(actionType)} envoyé.`)
     } catch (err) {
       setError(err.message)
     } finally {
@@ -1253,6 +1409,26 @@ export default function App() {
           </button>
         </div>
       </header>
+
+      <div className="toast-stack" aria-live="polite" aria-relevant="additions">
+        {toasts.map((toast) => (
+          <div
+            key={toast.id}
+            className={`toast toast--${toast.tone}`}
+            role="status"
+          >
+            <p className="toast-message">{toast.message}</p>
+            <button
+              type="button"
+              className="toast-dismiss"
+              aria-label="Fermer la notification"
+              onClick={() => dismissToast(toast.id)}
+            >
+              ×
+            </button>
+          </div>
+        ))}
+      </div>
 
       {error ? (
         <div className="banner-error" role="alert">
@@ -1503,14 +1679,24 @@ export default function App() {
         {fbScrapeData && fbScrapeMode === 'post' ? (() => {
           const post = buildPostPreviewParts(fbScrapeData)
           const result = fbScrapeRowResults[FB_POST_PREVIEW_ROW_KEY]
+          const treatment = scrapeTreatmentStatus(result)
           const workflowLogs = result ? compactWorkflowLogs(result.workflow_logs) : []
           const dispatchTypes = fbDispatchableActionTypes(workflowLogs)
           const selectedAction = dispatchTypes.includes(fbDispatchPanelAction[FB_POST_PREVIEW_ROW_KEY])
             ? fbDispatchPanelAction[FB_POST_PREVIEW_ROW_KEY]
             : dispatchTypes[0] ?? null
           return (
-            <div className="fb-scrape-result" role="status">
-              <h3 className="fb-preview-heading">Publication détectée</h3>
+            <div
+              className={`fb-scrape-result fb-scrape-row-shell fb-scrape-row-shell--${treatment.key}`}
+              role="status"
+            >
+              <div className="fb-scrape-row-head">
+                <h3 className="fb-preview-heading">Publication détectée</h3>
+                <ScrapeTreatmentBadge status={treatment} />
+              </div>
+              {treatment.detail ? (
+                <p className={`fb-treat-detail fb-treat-detail--${treatment.key}`}>{treatment.detail}</p>
+              ) : null}
               <div className="fb-preview-dual fb-scrape-comment-dual">
                 <div className="fb-block fb-block-user" dir="auto">
                   <span className="fb-block-label">Utilisateur</span>
@@ -1660,12 +1846,71 @@ export default function App() {
         {fbScrapeData && fbScrapeMode === 'comments' ? (
           <>
             <h3 className="fb-preview-heading">Commentaires du post</h3>
-            {fbScrapeData.comments?.length ? (
+            {fbScrapeData.comments?.length ? (() => {
+              const visible = fbScrapeData.comments
+                .map((item, idx) => ({ item, idx, row: scrapedCommentDisplay(item) }))
+                .filter((entry) => !entry.row.hideRow)
+              const counts = { pending: 0, categorized: 0, done: 0 }
+              for (const entry of visible) {
+                counts[scrapeTreatmentStatus(fbScrapeRowResults[entry.idx]).key] += 1
+              }
+              return (
+              <>
+              <div className="fb-treat-summary" role="group" aria-label="Filtrer les commentaires par statut">
+                <button
+                  type="button"
+                  className={`fb-treat-summary-item fb-treat-summary-item--done${fbScrapeStatusFilter === 'done' ? ' is-active' : ''}`}
+                  aria-pressed={fbScrapeStatusFilter === 'done'}
+                  onClick={() =>
+                    setFbScrapeStatusFilter((prev) => (prev === 'done' ? null : 'done'))
+                  }
+                >
+                  <strong>{counts.done}</strong> traité{counts.done > 1 ? 's' : ''}
+                </button>
+                <span className="fb-treat-summary-sep" aria-hidden>·</span>
+                <button
+                  type="button"
+                  className={`fb-treat-summary-item fb-treat-summary-item--categorized${fbScrapeStatusFilter === 'categorized' ? ' is-active' : ''}`}
+                  aria-pressed={fbScrapeStatusFilter === 'categorized'}
+                  onClick={() =>
+                    setFbScrapeStatusFilter((prev) => (prev === 'categorized' ? null : 'categorized'))
+                  }
+                >
+                  <strong>{counts.categorized}</strong> catégorisé{counts.categorized > 1 ? 's' : ''}
+                </button>
+                <span className="fb-treat-summary-sep" aria-hidden>·</span>
+                <button
+                  type="button"
+                  className={`fb-treat-summary-item fb-treat-summary-item--pending${fbScrapeStatusFilter === 'pending' ? ' is-active' : ''}`}
+                  aria-pressed={fbScrapeStatusFilter === 'pending'}
+                  onClick={() =>
+                    setFbScrapeStatusFilter((prev) => (prev === 'pending' ? null : 'pending'))
+                  }
+                >
+                  <strong>{counts.pending}</strong> à traiter
+                </button>
+                {fbScrapeStatusFilter ? (
+                  <button
+                    type="button"
+                    className="fb-treat-summary-clear"
+                    onClick={() => setFbScrapeStatusFilter(null)}
+                  >
+                    Tous
+                  </button>
+                ) : null}
+              </div>
               <ul className="fb-scrape-list">
-                {fbScrapeData.comments.map((item, idx) => {
-                  const row = scrapedCommentDisplay(item)
-                  if (row.hideRow) return null
+                {visible
+                  .filter((entry) => {
+                    if (!fbScrapeStatusFilter) return true
+                    return (
+                      scrapeTreatmentStatus(fbScrapeRowResults[entry.idx]).key ===
+                      fbScrapeStatusFilter
+                    )
+                  })
+                  .map(({ item, idx, row }) => {
                   const rowRes = fbScrapeRowResults[idx]
+                  const treatment = scrapeTreatmentStatus(rowRes)
                   const displayWorkflowLogs = rowRes ? compactWorkflowLogs(rowRes.workflow_logs) : []
                   const scrapeDispatchTypes = fbDispatchableActionTypes(displayWorkflowLogs)
                   const selectedDispatchAction = scrapeDispatchTypes.includes(fbDispatchPanelAction[idx])
@@ -1674,8 +1919,16 @@ export default function App() {
                   return (
                   <li
                     key={item.external_ref ? `${item.external_ref}-${idx}` : `fb-scrape-${idx}`}
-                    className="fb-scrape-row"
+                    className={`fb-scrape-row fb-scrape-row--${treatment.key}`}
                   >
+                    <div className="fb-scrape-row-head">
+                      <ScrapeTreatmentBadge status={treatment} />
+                      {treatment.detail ? (
+                        <span className={`fb-treat-detail fb-treat-detail--${treatment.key}`}>
+                          {treatment.detail}
+                        </span>
+                      ) : null}
+                    </div>
                     <div className="fb-preview-dual fb-scrape-comment-dual">
                       {row.showUser ? (
                         <div className="fb-block fb-block-user" dir="auto">
@@ -1730,6 +1983,8 @@ export default function App() {
                             </span>
                             IA + workflow...
                           </span>
+                        ) : rowRes ? (
+                          'Recatégoriser'
                         ) : (
                           'Catégoriser et traiter'
                         )}
@@ -1798,7 +2053,9 @@ export default function App() {
                                     >
                                       {fbDispatchBusy === `${idx}-email`
                                         ? 'Envoi e-mail…'
-                                        : 'Envoyer / relancer l’e-mail'}
+                                        : treatment.key === 'done'
+                                          ? 'Relancer l’e-mail'
+                                          : 'Envoyer l’e-mail'}
                                     </button>
                                   </div>
                                 ) : null}
@@ -1822,7 +2079,11 @@ export default function App() {
                                       disabled={fbDispatchBusy === `${idx}-sms`}
                                       onClick={() => runFbDispatch(idx, 'sms')}
                                     >
-                                      {fbDispatchBusy === `${idx}-sms` ? 'Envoi SMS…' : 'Envoyer / relancer le SMS'}
+                                      {fbDispatchBusy === `${idx}-sms`
+                                        ? 'Envoi SMS…'
+                                        : treatment.key === 'done'
+                                          ? 'Relancer le SMS'
+                                          : 'Envoyer le SMS'}
                                     </button>
                                   </div>
                                 ) : null}
@@ -1848,7 +2109,9 @@ export default function App() {
                                     >
                                       {fbDispatchBusy === `${idx}-promo`
                                         ? 'Envoi code promo…'
-                                        : 'Envoyer le code promo'}
+                                        : treatment.key === 'done'
+                                          ? 'Relancer le code promo'
+                                          : 'Envoyer le code promo'}
                                     </button>
                                   </div>
                                 ) : null}
@@ -1862,7 +2125,25 @@ export default function App() {
                   )
                 })}
               </ul>
-            ) : (
+              {fbScrapeStatusFilter &&
+              visible.every(
+                (entry) =>
+                  scrapeTreatmentStatus(fbScrapeRowResults[entry.idx]).key !== fbScrapeStatusFilter,
+              ) ? (
+                <p className="empty fb-treat-filter-empty">
+                  Aucun commentaire pour ce filtre.
+                  <button
+                    type="button"
+                    className="btn ghost"
+                    onClick={() => setFbScrapeStatusFilter(null)}
+                  >
+                    Afficher tous
+                  </button>
+                </p>
+              ) : null}
+              </>
+              )
+            })() : (
               <p className="meta">
                 {fbScrapeData.comments_excluded_no_profile
                   ? `${fbScrapeData.comments_excluded_no_profile} commentaire(s) ont été détectés, mais aucun profil Facebook exploitable n’a été trouvé.`
@@ -2126,6 +2407,18 @@ export default function App() {
             </button>
           </div>
           <div className="panel-head-actions">
+            {filteredHistoryItems.length > 0 ? (
+              <button
+                type="button"
+                className="btn ghost"
+                disabled={historyDeleteBusy}
+                onClick={toggleSelectAllHistory}
+              >
+                {allFilteredHistorySelected
+                  ? 'Tout désélectionner'
+                  : `Sélectionner tous (${filteredHistoryItems.length})`}
+              </button>
+            ) : null}
             {historySelected.size > 0 ? (
               <button
                 type="button"
@@ -2268,6 +2561,9 @@ export default function App() {
               const s = await uploadCsv(f, 'csv')
               setCsvSummary(s)
               await load()
+              showToast(
+                `Import CSV terminé — ${s.imported ?? 0} importé(s), ${s.skipped ?? 0} ignoré(s).`,
+              )
             } catch (err) {
               setError(err.message)
             } finally {
@@ -2402,6 +2698,7 @@ export default function App() {
           </div>
         </div>
       ) : null}
+      <AssistantChat />
     </div>
   )
 }

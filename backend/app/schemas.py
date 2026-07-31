@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
@@ -80,6 +81,7 @@ class FeedbackRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: int
+    owner_user_id: int | None = None
     source: str
     external_ref: str | None = None
     customer_email: str | None = None
@@ -309,3 +311,20 @@ class WorkflowDispatchActionResult(BaseModel):
 
 class WorkflowDispatchOut(BaseModel):
     sent_actions: list[WorkflowDispatchActionResult] = Field(default_factory=list)
+
+
+class ChatMessageIn(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(..., min_length=1, max_length=4000)
+
+
+class ChatRequest(BaseModel):
+    message: str = Field(..., min_length=1, max_length=2000)
+    history: list[ChatMessageIn] = Field(default_factory=list, max_length=12)
+
+
+class ChatResponse(BaseModel):
+    reply: str
+    sources_used: int = 0
+    model: str = "mistral"
+    rag_previews: list[str] = Field(default_factory=list)

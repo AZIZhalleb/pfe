@@ -7,13 +7,16 @@ import threading
 import uuid
 from datetime import datetime, timedelta, timezone
 
+from typing import Annotated
+
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.database import SessionLocal, get_db
-from app.models import FacebookWatchAlert, Feedback, WorkflowLog
+from app.deps_auth import get_current_user
+from app.models import FacebookWatchAlert, Feedback, User, WorkflowLog
 from app.schemas import (
     BotAnalysisWithActionsOut,
     BotPreviewIn,
@@ -55,6 +58,9 @@ _facebook_watch_jobs: dict[str, dict] = {}
 _facebook_watch_jobs_lock = threading.Lock()
 
 router = APIRouter()
+
+CurrentUser = Annotated[User, Depends(get_current_user)]
+DbSession = Annotated[Session, Depends(get_db)]
 
 
 def _facebook_selenium_post_url(body: FacebookSeleniumCollectIn | None) -> str:
@@ -528,9 +534,10 @@ def _pick_source_row(row: dict[str, str], default: str) -> str:
 
 @router.post("/csv", response_model=CsvImportSummary)
 async def import_csv(
+    current_user: CurrentUser,
+    db: DbSession,
     file: UploadFile = File(...),
     default_source: str = Query("csv", max_length=64),
-    db: Session = Depends(get_db),
 ):
     """
     Agrège des réclamations classiques : fichier **CSV** UTF-8 avec une colonne parmi
@@ -562,7 +569,13 @@ async def import_csv(
         src = _pick_source_row(norm, default_source)[:64]
         ext = f"csv_row:{file.filename}:{i}"
         try:
-            _, st = ingest_feedback(db, source=src, raw_text=body, external_ref=ext)
+            _, st = ingest_feedback(
+                db,
+                source=src,
+                raw_text=body,
+                external_ref=ext,
+                owner_user_id=current_user.id,
+            )
             if st == "created":
                 imported += 1
             else:
@@ -595,7 +608,11 @@ def bot_analyze_with_actions(body: BotPreviewIn):
 
 
 @router.post("/bot/dispatch-actions", response_model=WorkflowDispatchOut)
-def bot_dispatch_actions(payload: WorkflowDispatchPreviewIn, db: Session = Depends(get_db)):
+def bot_dispatch_actions(
+    payload: WorkflowDispatchPreviewIn,
+    current_user: CurrentUser,
+    db: DbSession,
+):
     """
     Exécute les actions email/SMS réelles (si configurées) pour une analyse bot
     et enregistre le résultat dans l'historique.
@@ -619,6 +636,7 @@ def bot_dispatch_actions(payload: WorkflowDispatchPreviewIn, db: Session = Depen
         sentiment=payload.sentiment.strip(),
         customer_email=(payload.customer_email or "").strip() or None,
         customer_phone=(payload.customer_phone or "").strip() or None,
+        owner_user_id=current_user.id,
     )
     db.add(fb)
     db.commit()
@@ -641,7 +659,8 @@ def bot_dispatch_actions(payload: WorkflowDispatchPreviewIn, db: Session = Depen
 
 @router.post("/facebook/selenium-post-comments", response_model=FacebookCollectSummary)
 def collect_facebook_selenium_post_comments(
-    db: Session = Depends(get_db),
+    current_user: CurrentUser,
+    db: DbSession,
     body: FacebookSeleniumCollectIn | None = None,
 ):
     """
@@ -707,6 +726,7 @@ def collect_facebook_selenium_post_comments(
             source="facebook_selenium",
             raw_text=msg,
             external_ref=ext,
+            owner_user_id=current_user.id,
         )
         if st == "created":
             imported += 1

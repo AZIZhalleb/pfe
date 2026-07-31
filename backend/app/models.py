@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import DateTime, Integer, String, Text, func
+from sqlalchemy import DateTime, Integer, String, Text, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.database import Base
@@ -22,10 +22,19 @@ class User(Base):
 
 class Feedback(Base):
     __tablename__ = "feedbacks"
+    __table_args__ = (
+        UniqueConstraint(
+            "owner_user_id",
+            "external_ref",
+            name="uq_feedbacks_owner_external_ref",
+        ),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    # Opérateur qui a scrapé / créé ce retour (historique isolé par compte).
+    owner_user_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
     source: Mapped[str] = mapped_column(String(64), index=True)  # email, form, twitter, etc.
-    external_ref: Mapped[str | None] = mapped_column(String(255), nullable=True, unique=True, index=True)
+    external_ref: Mapped[str | None] = mapped_column(String(255), nullable=True, index=True)
     customer_email: Mapped[str | None] = mapped_column(String(255), nullable=True, index=True)
     customer_phone: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)
     raw_text: Mapped[str] = mapped_column(Text)

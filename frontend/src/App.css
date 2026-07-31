@@ -12,6 +12,120 @@
   box-shadow: var(--shadow-soft);
 }
 
+.toast-stack {
+  position: fixed;
+  top: 1rem;
+  right: 1rem;
+  z-index: 1200;
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  width: min(22rem, calc(100vw - 2rem));
+  pointer-events: none;
+}
+
+.toast {
+  pointer-events: auto;
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+  padding: 0.9rem 1rem 0.9rem 0.95rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--accent-border);
+  border-left: 4px solid var(--orange);
+  background:
+    linear-gradient(
+      135deg,
+      color-mix(in srgb, var(--orange-light) 70%, var(--surface)) 0%,
+      var(--surface) 70%
+    );
+  color: var(--text-h);
+  box-shadow: var(--shadow);
+  animation: toast-in 0.28s ease-out;
+  font-family: var(--sans);
+}
+
+.toast--success {
+  border-color: var(--accent-border);
+  border-left-color: var(--orange);
+}
+
+.toast-message {
+  margin: 0;
+  flex: 1;
+  font-size: 0.92rem;
+  line-height: 1.4;
+  font-weight: 600;
+  color: var(--text-h);
+  letter-spacing: 0.01em;
+}
+
+.toast-dismiss {
+  flex-shrink: 0;
+  width: 1.6rem;
+  height: 1.6rem;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: var(--orange-muted);
+  color: var(--orange-darker);
+  cursor: pointer;
+  font-size: 1.05rem;
+  line-height: 1;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.toast-dismiss:hover,
+.toast-dismiss:focus-visible {
+  background: var(--orange);
+  color: #fff;
+  border-color: var(--orange-dark);
+  outline: none;
+}
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(-0.5rem) translateX(0.4rem);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) translateX(0);
+  }
+}
+
+@media (prefers-color-scheme: dark) {
+  .toast,
+  .toast--success {
+    border-color: var(--accent-border);
+    border-left-color: var(--orange);
+    background:
+      linear-gradient(
+        135deg,
+        color-mix(in srgb, var(--orange) 18%, var(--surface)) 0%,
+        var(--surface) 75%
+      );
+    color: var(--text-h);
+  }
+
+  .toast-message {
+    color: var(--text-h);
+  }
+
+  .toast-dismiss {
+    background: rgba(255, 121, 0, 0.22);
+    color: #ffb366;
+  }
+
+  .toast-dismiss:hover,
+  .toast-dismiss:focus-visible {
+    background: var(--orange);
+    color: #1a1a1a;
+  }
+}
+
 @media (prefers-color-scheme: dark) {
   .banner-error {
     border-color: #7f1d1d;
@@ -1261,10 +1375,241 @@ body.nav-open {
 
 .fb-scrape-row {
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   padding: 0.9rem 1rem;
   background: color-mix(in srgb, var(--accent-bg) 25%, var(--bg));
   text-align: left;
+  transition: border-color 0.2s ease, background 0.2s ease, box-shadow 0.2s ease;
+}
+
+.fb-scrape-row-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.55rem 0.75rem;
+  margin-bottom: 0.75rem;
+}
+
+.fb-scrape-row-head .fb-preview-heading {
+  margin: 0;
+  flex: 1 1 auto;
+}
+
+.fb-treat-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  min-height: 1.6rem;
+  padding: 0.2rem 0.65rem;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  font-family: var(--sans);
+  border: 1px solid transparent;
+}
+
+.fb-treat-badge-check {
+  font-size: 0.85rem;
+  line-height: 1;
+}
+
+.fb-treat-badge--pending {
+  color: var(--text-h);
+  background: color-mix(in srgb, var(--text) 10%, var(--surface));
+  border-color: var(--border);
+}
+
+.fb-treat-badge--categorized {
+  color: var(--orange-darker);
+  background: var(--orange-light);
+  border-color: var(--accent-border);
+}
+
+.fb-treat-badge--done {
+  color: #1a1a1a;
+  background: var(--orange);
+  border-color: var(--orange-dark);
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--orange) 35%, transparent);
+}
+
+.fb-treat-detail {
+  margin: 0;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--text-m);
+  line-height: 1.35;
+}
+
+.fb-treat-detail--categorized {
+  color: var(--orange-darker);
+}
+
+.fb-treat-detail--done {
+  color: var(--orange-darker);
+}
+
+.fb-treat-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.55rem;
+  margin: 0.35rem 0 0;
+  padding: 0.55rem 0.75rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid color-mix(in srgb, var(--orange) 28%, var(--border));
+  background: color-mix(in srgb, var(--orange-light) 55%, var(--surface));
+  font-size: 0.86rem;
+  color: var(--text);
+}
+
+.fb-treat-summary-item {
+  appearance: none;
+  border: 1px solid transparent;
+  background: transparent;
+  margin: 0;
+  padding: 0.25rem 0.55rem;
+  border-radius: 999px;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  line-height: 1.3;
+}
+
+.fb-treat-summary-item:hover,
+.fb-treat-summary-item:focus-visible {
+  border-color: var(--accent-border);
+  background: color-mix(in srgb, var(--orange-muted) 55%, transparent);
+  outline: none;
+}
+
+.fb-treat-summary-item.is-active {
+  border-color: var(--orange);
+  background: var(--orange);
+  color: #1a1a1a;
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--orange) 35%, transparent);
+}
+
+.fb-treat-summary-item.is-active strong {
+  color: #1a1a1a;
+}
+
+.fb-treat-summary-item strong {
+  color: var(--text-h);
+  font-weight: 700;
+}
+
+.fb-treat-summary-item--done strong {
+  color: var(--orange-darker);
+}
+
+.fb-treat-summary-item--done.is-active strong {
+  color: #1a1a1a;
+}
+
+.fb-treat-summary-sep {
+  color: var(--text-m);
+  opacity: 0.7;
+}
+
+.fb-treat-summary-clear {
+  appearance: none;
+  margin-left: auto;
+  border: 1px solid var(--accent-border);
+  background: var(--surface);
+  color: var(--orange-darker);
+  border-radius: 999px;
+  padding: 0.2rem 0.65rem;
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.fb-treat-summary-clear:hover,
+.fb-treat-summary-clear:focus-visible {
+  background: var(--orange-light);
+  outline: none;
+}
+
+.fb-treat-filter-empty {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.65rem;
+  margin-top: 0.85rem;
+}
+
+.fb-scrape-row--pending {
+  border-left: 4px solid color-mix(in srgb, var(--text) 35%, var(--border));
+}
+
+.fb-scrape-row--categorized {
+  border-color: var(--accent-border);
+  border-left: 4px solid var(--orange);
+  background: color-mix(in srgb, var(--orange-light) 45%, var(--surface));
+}
+
+.fb-scrape-row--done {
+  border-color: color-mix(in srgb, var(--orange) 45%, var(--border));
+  border-left: 4px solid var(--orange-dark);
+  background:
+    linear-gradient(
+      135deg,
+      color-mix(in srgb, var(--orange-light) 75%, var(--surface)) 0%,
+      var(--surface) 70%
+    );
+  box-shadow: var(--shadow-soft);
+}
+
+.fb-scrape-row-shell {
+  border-radius: var(--radius-sm);
+  padding: 0.9rem 1rem;
+  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--accent-bg) 25%, var(--bg));
+}
+
+.fb-scrape-row-shell--pending {
+  border-left: 4px solid color-mix(in srgb, var(--text) 35%, var(--border));
+}
+
+.fb-scrape-row-shell--categorized {
+  border-color: var(--accent-border);
+  border-left: 4px solid var(--orange);
+  background: color-mix(in srgb, var(--orange-light) 45%, var(--surface));
+}
+
+.fb-scrape-row-shell--done {
+  border-color: color-mix(in srgb, var(--orange) 45%, var(--border));
+  border-left: 4px solid var(--orange-dark);
+  background:
+    linear-gradient(
+      135deg,
+      color-mix(in srgb, var(--orange-light) 75%, var(--surface)) 0%,
+      var(--surface) 70%
+    );
+  box-shadow: var(--shadow-soft);
+}
+
+@media (prefers-color-scheme: dark) {
+  .fb-treat-badge--done {
+    color: #1a1a1a;
+  }
+
+  .fb-treat-summary {
+    background: color-mix(in srgb, var(--orange) 14%, var(--surface));
+  }
+
+  .fb-scrape-row--done,
+  .fb-scrape-row-shell--done {
+    background:
+      linear-gradient(
+        135deg,
+        color-mix(in srgb, var(--orange) 16%, var(--surface)) 0%,
+        var(--surface) 75%
+      );
+  }
 }
 
 .fb-scrape-comment-dual {

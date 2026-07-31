@@ -6,7 +6,15 @@ scrape_configs:
   - job_name: client-feedback-api
     metrics_path: /metrics
     static_configs:
+      # Conteneur API Compose
       - targets: ["api:8000"]
         labels:
           service: api
           app: client-feedback-automation
+          runtime: docker
+      # API locale (start-api.ps1 + Selenium Chrome Windows)
+      - targets: ["host.docker.internal:18080"]
+        labels:
+          service: api
+          app: client-feedback-automation
+          runtime: host

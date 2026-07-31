@@ -45,16 +45,23 @@ def ingest_feedback(
     external_ref: str | None = None,
     customer_email: str | None = None,
     customer_phone: str | None = None,
+    owner_user_id: int | None = None,
 ) -> tuple[FeedbackWithActions, str]:
     """
     Crée un retour, catégorise, exécute le workflow.
-    Si external_ref est déjà connu, met à jour la catégorisation / le workflow
-    si besoin, sans créer de doublon (status 'skipped' ou 'updated').
+    Si external_ref est déjà connu *pour ce propriétaire*, met à jour la
+    catégorisation / le workflow si besoin, sans créer de doublon
+    (status 'skipped' ou 'updated').
     """
     text = raw_text.strip()
     src = source.strip()
     if external_ref:
-        existing = db.scalar(select(Feedback).where(Feedback.external_ref == external_ref))
+        existing = db.scalar(
+            select(Feedback).where(
+                Feedback.external_ref == external_ref,
+                Feedback.owner_user_id == owner_user_id,
+            )
+        )
         if existing:
             old_source = existing.categorization_source
             prev = (existing.category, existing.urgency, existing.sentiment)
@@ -94,6 +101,7 @@ def ingest_feedback(
         customer_email=(customer_email or "").strip() or None,
         customer_phone=(customer_phone or "").strip() or None,
         categorization_source=cat_src,
+        owner_user_id=owner_user_id,
     )
     db.add(fb)
     db.commit()

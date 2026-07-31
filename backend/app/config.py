@@ -59,6 +59,9 @@ class Settings(BaseSettings):
     use_ollama_categorization: bool = False
     ollama_base_url: str = "http://127.0.0.1:11434"
     ollama_model: str = "mistral"
+    # Assistant chat (bulle bas-droite) — indépendant de la catégorisation
+    use_ollama_chat: bool = True
+    ollama_chat_model: str = ""  # vide = même modèle que ollama_model
 
     # Ordre des moteurs : openai_first = même résultat Chrome/Cursor si OPENAI_API_KEY est définie (OpenAI avant Ollama).
     # ollama_first = ancien comportement (Ollama d’abord si activé).
